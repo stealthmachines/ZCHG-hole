@@ -1,17 +1,16 @@
 /*
- * zchg_hole.h - ZCHG Sinkhole: DNS sinkhole / ad-blocking resolver + DHCP on top
- * of the ZCHG v0.6 pure-C daemon.
+ * zchg_hole.h - ZCHG Sinkhole: DNS sinkhole / ad-blocking resolver on top of
+ * the ZCHG v0.6 pure-C daemon.
  *
- *   pihole-FTL (dnsmasq)        -> zh_dns.c      resolver, cache, async forwarder (UDP/TCP/DoT/DoH, IPv4+IPv6)
- *   gravity.db                  -> zh_lists.c    strand-sharded hash sets, regex, per-group policy
- *   dnsmasq DHCP                -> zh_dhcp.c     DHCPv4 server, leases, static reservations
- *   lighttpd + PHP              -> zh_api.c, zh_tls.c   JSON API + dashboard, HTTPS with auto certificate
- *   FTL database                -> zh_stats.c    ring log, replay on restart, hourly long-term history
- *   gravity-sync                -> zh_sync.c     HMAC-signed list sync over ZCHG frames
- *   (new) worker threads        -> zh_worker.c   blocking work (TCP/TLS upstreams, list parsing) off the DNS thread
+ * Replaces the Pi-hole stack piece by piece:
+ *   pihole-FTL (dnsmasq fork)   -> zh_dns.c      (UDP/TCP resolver, cache, forwarder)
+ *   gravity.db (SQLite)         -> zh_lists.c    (strand-sharded hash sets, flat files)
+ *   lighttpd + PHP admin        -> zh_api.c      (JSON API + dashboard on the ZCHG HTTP front door)
+ *   FTL query DB / long-term    -> zh_stats.c    (ring log, counters, 24h history)
+ *   gravity-sync / Orbital Sync -> zh_sync.c     (HMAC-signed list sync over ZCHG frames)
+ *   pihole updateGravity        -> scripts/zchg-gravity
  *
- * The DNS/DHCP/API state is owned by ONE thread (the ZCHG select loop). Worker
- * threads only run self-contained jobs and hand results back through a queue.
+ * Single-threaded; everything runs inside the ZCHG select() loop.
  */
 
 #ifndef ZCHG_HOLE_H
@@ -20,21 +19,16 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <time.h>
-#include <pthread.h>
 #include <sys/select.h>
-#include <sys/socket.h>
 #include <sys/types.h>
 
 #include "zchg_core.h"
 
-#define ZH_VERSION        "0.2.0"
+#define ZH_VERSION        "0.1.0"
 #define ZH_MAX_UP         8
-#define ZH_MAX_ACL        32
+#define ZH_MAX_ACL        16
 #define ZH_NAME_MAX       254          /* dotted name (<=253) + NUL */
 #define ZH_COMMENT_MAX    64
-#define ZH_MAX_GROUPS     8
-#define ZH_MAX_CLIENT_RULES 64
-#define ZH_MAX_REGEX      256
 
 /* ---- Query outcome (also written to the query log) ---------------------- */
 enum {
@@ -42,9 +36,9 @@ enum {
     ZH_ST_FORWARDED = 1,
     ZH_ST_CACHED    = 2,
     ZH_ST_GRAVITY   = 3,   /* blocked by a downloaded list */
-    ZH_ST_DENYLIST  = 4,   /* blocked by a custom deny entry (exact/wildcard/regex) */
+    ZH_ST_DENYLIST  = 4,   /* blocked by a custom deny entry */
     ZH_ST_CNAME     = 5,   /* blocked because a CNAME target is blocked */
-    ZH_ST_LOCAL     = 6,   /* answered from local.hosts / DHCP leases */
+    ZH_ST_LOCAL     = 6,   /* answered from local.hosts */
     ZH_ST_FAILED    = 7,   /* upstream timeout / SERVFAIL */
     ZH_ST_REFUSED   = 8,   /* ACL / rate limit */
     ZH_ST_SPECIAL   = 9,   /* bogus-priv, non-FQDN, DoH canary */
@@ -58,22 +52,6 @@ enum { ZH_BLOCK_NULL = 0, ZH_BLOCK_NXDOMAIN = 1, ZH_BLOCK_IP = 2 };
 #define ZH_F_ALLOW  1u
 #define ZH_F_DENY   2u
 #define ZH_F_GRAV   4u
-
-/* ---- Addresses (IPv4 + IPv6) ------------------------------------------- */
-typedef struct { uint8_t fam; uint8_t b[16]; } zh_addr_t;     /* fam: 0 unset, 4, 6; IPv4 in b[0..3] */
-typedef struct { zh_addr_t net; uint8_t bits; } zh_cidr_t;
-
-int       zh_addr_parse(const char *s, zh_addr_t *a);                    /* 0 ok */
-void      zh_addr_str(const zh_addr_t *a, char *buf, size_t cap);
-void      zh_addr_from_sa(const struct sockaddr *sa, zh_addr_t *a);
-socklen_t zh_addr_to_sa(const zh_addr_t *a, uint16_t port_host, struct sockaddr_storage *ss);
-int       zh_addr_eq(const zh_addr_t *a, const zh_addr_t *b);
-int       zh_addr_is_loopback(const zh_addr_t *a);
-void      zh_addr_mask(const zh_addr_t *a, int bits, zh_addr_t *out);
-int       zh_cidr_parse(const char *s, zh_cidr_t *c);                    /* "10.0.0.0/8", "fe80::/10", "1.2.3.4" */
-int       zh_cidr_match(const zh_cidr_t *c, const zh_addr_t *a);
-int       zh_hostport_parse(const char *s, zh_addr_t *a, uint16_t *port, uint16_t defport);   /* v4[:p] | [v6]:p | v6 */
-uint32_t  zh_addr_hash(const zh_addr_t *a);
 
 /* ---- Growable string builder ------------------------------------------- */
 typedef struct { char *p; size_t len, cap; int oom; } zh_sb_t;
@@ -91,64 +69,16 @@ int    zh_set_add(zh_set_t *s, const char *name, size_t len);   /* 1 = added, 0 
 int    zh_set_has(const zh_set_t *s, const char *name, size_t len);
 
 /* ---- Custom (user managed) allow / deny lists --------------------------- */
-enum { ZH_K_EXACT = 0, ZH_K_WILDCARD = 1, ZH_K_REGEX = 2 };
 typedef struct {
-    char     domain[ZH_NAME_MAX];   /* domain, or POSIX ERE pattern for ZH_K_REGEX */
-    uint8_t  kind;
-    uint8_t  deleted;               /* tombstone (kept so deletes propagate to peers) */
-    uint8_t  groups;                /* bit i = applies to group i; 0xFF = all */
-    uint64_t mtime_ms;              /* wall clock, last-writer-wins for sync */
+    char     domain[ZH_NAME_MAX];
+    uint8_t  wildcard;       /* 1 = domain and all subdomains, 0 = exact only */
+    uint8_t  deleted;        /* tombstone (kept so deletes propagate to peers) */
+    uint64_t mtime_ms;       /* wall clock, last-writer-wins for sync */
     char     comment[ZH_COMMENT_MAX];
 } zh_entry_t;
 typedef struct { zh_entry_t *v; size_t n, cap; } zh_list_t;
+
 enum { ZH_LIST_DENY = 0, ZH_LIST_ALLOW = 1 };
-
-/* ---- Groups / clients ----------------------------------------------------- */
-typedef struct { uint8_t used, blocking, gravity; char name[32]; } zh_group_t;
-typedef struct { zh_cidr_t net; uint8_t group; } zh_client_rule_t;
-
-/* ---- Upstream resolvers ----------------------------------------------------- */
-enum { ZH_UP_UDP = 0, ZH_UP_TCP = 1, ZH_UP_DOT = 2, ZH_UP_DOH = 3 };
-typedef struct {
-    int       proto;
-    zh_addr_t addr;                 /* fam 0 => resolve `host` in the worker */
-    uint16_t  port;
-    char      host[128];            /* SNI / certificate name / name to resolve */
-    char      path[128];            /* DoH path */
-    char      label[200];           /* as configured, for display */
-    int       authenticated;        /* TLS-verified channel: its AD bit may be trusted */
-    double    ema;                  /* RTT EMA ms (zchg_ema_update) */
-    uint64_t  sent, ok, fail;
-} zh_upstream_t;
-int zh_upstream_parse(const char *spec, zh_upstream_t *up);
-
-/* ---- Worker threads -------------------------------------------------------- */
-typedef struct zh_job zh_job_t;
-struct zh_job {
-    zh_job_t *next;
-    void (*run)(zh_job_t *);        /* worker thread (may be NULL) */
-    void (*done)(zh_job_t *);       /* MAIN thread; owns cleanup of ctx */
-    void *ctx;
-    /* upstream-query payload */
-    zh_upstream_t up;
-    uint8_t   in[1500]; size_t in_len;
-    uint8_t   out[4096]; int out_len;     /* out_len <= 0: failure */
-    uint32_t  slot, gen;
-    /* main-thread rendezvous (HTTPS admin) */
-    int wait, finished;
-    pthread_mutex_t wm; pthread_cond_t wc;
-};
-int       zh_worker_init(int nthreads);
-int       zh_worker_submit(zh_job_t *j);        /* takes ownership; 0 ok, -1 queue full */
-void      zh_worker_call_main(zh_job_t *j);     /* blocks the CALLING (non-main) thread until main ran j->done */
-int       zh_worker_efd(void);
-void      zh_worker_service(void);              /* main thread: run completed jobs */
-
-/* ---- TLS (DoT/DoH client, HTTPS admin server) -------------------------------- */
-int  zh_tls_init(void);
-int  zh_upstream_exchange(const zh_upstream_t *up, const uint8_t *q, size_t qlen,
-                          uint8_t *out, size_t cap, int timeout_ms);   /* TCP/DoT/DoH, blocking */
-int  zh_admin_tls_start(void);
 
 /* ---- Runtime configuration / shared state ------------------------------ */
 typedef struct {
@@ -156,94 +86,77 @@ typedef struct {
 
     char     data_dir[200];
     char     hostname[64];          /* resolves to this node, default zchg.hole */
-    char     domain[64];            /* local domain for DHCP hostnames, default lan */
-    char     dns_bind4[64], dns_bind6[64];   /* "" = off */
+    uint32_t bind_ip;               /* network order */
     uint16_t dns_port;
-    zh_addr_t self_addr;            /* this node's LAN address (LN_LOCAL_NODE) */
 
     int      up_count;
-    zh_upstream_t up[ZH_MAX_UP];
+    uint32_t up_ip[ZH_MAX_UP];      /* network order */
+    uint16_t up_port[ZH_MAX_UP];    /* host order */
+    double   up_ema[ZH_MAX_UP];     /* RTT EMA (ms) -- reuses zchg_ema_update() */
+    uint64_t up_sent[ZH_MAX_UP], up_ok[ZH_MAX_UP], up_fail[ZH_MAX_UP];
 
     int      block_mode;
     uint32_t block_ip4;             /* network order, ZH_BLOCK_IP only */
-    int      block_ip6_set; uint8_t block_ip6[16];
     int      privacy;               /* 0 full, 1 hide client, 2 hide domain, 3 no log */
     int      rate_limit;            /* queries / 60 s / client, 0 = off */
-    int      open_resolver;
-    zh_cidr_t acl[ZH_MAX_ACL];
+    int      open_resolver;         /* 1 = no ACL */
+    struct { uint32_t net, mask; } acl[ZH_MAX_ACL];   /* host order */
     int      acl_count;
 
     size_t   cache_entries;
     uint32_t cache_min_ttl, cache_max_ttl;
 
     char     admin_token[80];
-    int      admin_plain;           /* 0 off, 1 any client, 2 loopback only (default) */
-    int      admin_tls_port;        /* 0 = off */
-    char     tls_cert[260], tls_key[260];
     int      blocking_enabled;
-    time_t   blocking_disabled_until;
+    time_t   blocking_disabled_until;   /* 0 = until re-enabled manually */
 
+    /* gravity */
     size_t   grav_count;
     time_t   grav_loaded_at;
-    int      grav_updating, grav_reloading;
+    int      grav_updating;
     int      grav_interval_h;
     char     grav_script[256];
 
+    /* query log */
     int      qlog_disk;
 
+    /* cluster */
     int      sync_interval;
     uint16_t peer_port;
     uint32_t peers[ZCHG_MAX_PEERS];     /* network order */
     int      peer_count;
     time_t   sync_last_push;
     uint64_t sync_pushed, sync_applied;
-
-    time_t   started_at;
 } zh_t;
+
 extern zh_t ZH;
 
 /* ---- util ---------------------------------------------------------------- */
-uint64_t zh_now_ms(void);
+uint64_t zh_now_ms(void);               /* monotonic */
 uint64_t zh_wall_ms(void);
 void     zh_rand(void *buf, size_t n);
 uint16_t zh_rand16(void);
+int      zh_parse_cidr(const char *s, uint32_t *net_host, uint32_t *mask_host);
+int      zh_parse_hostport(const char *s, uint32_t *ip_net, uint16_t *port_host, uint16_t defport);
 int      zh_mkdir_p(const char *path);
-int      zh_ct_eq(const char *a, const char *b);
+int      zh_ct_eq(const char *a, const char *b);   /* constant-time string compare */
 int      zh_valid_domain(const char *s);
 int      zh_norm_domain(const char *in, char *out, size_t cap, int *wildcard);
-int      zh_parse_mac(const char *s, uint8_t mac[6]);
-void     zh_mac_str(const uint8_t mac[6], char out[18]);
 
-/* ---- lists / local data / groups ---------------------------------------- */
+/* ---- lists / local data ------------------------------------------------- */
 int      zh_lists_init(void);
-int      zh_reload_local(void);                 /* local.hosts + forward.conf + groups.conf */
-int      zh_gravity_reload(void);               /* synchronous (startup) */
-void     zh_gravity_reload_async(void);         /* parse on a worker, swap on the main thread */
-uint32_t zh_classify(const char *name, size_t len, int group);
-int      zh_custom_add(int list, const char *domain, int kind, uint8_t groups, const char *comment,
+int      zh_reload_local(void);                 /* local.hosts + forward.conf */
+int      zh_gravity_reload(void);
+uint32_t zh_classify(const char *name, size_t len);
+int      zh_custom_add(int list, const char *domain, int wildcard, const char *comment,
                        uint64_t mtime_ms, int deleted, int from_peer);
 int      zh_custom_remove(int list, const char *domain);
 const zh_list_t *zh_custom_get(int list);
-size_t   zh_regex_count(void);
-
-int      zh_local_query(const char *name, int qtype, zh_addr_t *out);   /* -1 no such name, 0 name but no such type, 1 found */
-int      zh_local_ptr(const zh_addr_t *a, char *out, size_t cap);
-int      zh_forward_rule(const char *name, zh_addr_t *a, uint16_t *port);
+int      zh_local_lookup(const char *name, uint32_t *ip_net);
+int      zh_local_ptr(uint32_t ip_net, char *out, size_t cap);
+int      zh_forward_rule(const char *name, uint32_t *ip_net, uint16_t *port_host);
 size_t   zh_local_count(void);
-int      zh_local_entry(size_t i, char *name, size_t ncap, zh_addr_t *a);
-int      zh_local_set(const char *name, const char *ip);                  /* add or replace, persists */
-int      zh_local_unset(const char *name);
 size_t   zh_forward_rule_count(void);
-
-const zh_group_t *zh_group_get(int id);
-int      zh_group_set(int id, const char *name, int blocking, int gravity);   /* id < 0: allocate */
-int      zh_group_delete(int id);
-int      zh_client_set(const char *cidr, int group);
-int      zh_client_delete(const char *cidr);
-size_t   zh_client_count(void);
-const zh_client_rule_t *zh_client_get(size_t i);
-int      zh_group_of(const zh_addr_t *client);
-uint8_t  zh_groups_parse(const char *csv);        /* "all" | "0,2,3" -> mask; 0 on error */
 
 /* ---- dns ------------------------------------------------------------------ */
 int      zh_dns_init(void);
@@ -253,27 +166,6 @@ void     zh_dns_tick(uint64_t now_ms);
 void     zh_cache_flush(void);
 void     zh_cache_stats(size_t *entries, size_t *capacity, uint64_t *hits, uint64_t *misses);
 
-/* ---- dhcp ----------------------------------------------------------------- */
-typedef struct {
-    uint8_t  mac[6];
-    uint32_t ip;                    /* network order */
-    time_t   expires;               /* 0 = static reservation, never expires */
-    char     host[64];
-    uint8_t  is_static, state;      /* state: 1 offered, 2 leased, 3 declined */
-} zh_lease_t;
-int      zh_dhcp_init(void);
-void     zh_dhcp_fill_fds(fd_set *rd, int *maxfd);
-void     zh_dhcp_service(fd_set *rd);
-void     zh_dhcp_tick(time_t now);
-int      zh_dhcp_enabled(void);
-int      zh_dhcp_lookup_name(const char *name, uint32_t *ip_net);
-int      zh_dhcp_lookup_ptr(uint32_t ip_net, char *out, size_t cap);
-size_t   zh_dhcp_lease_count(void);
-const zh_lease_t *zh_dhcp_lease_get(size_t i);
-int      zh_dhcp_static_set(const char *mac, const char *ip, const char *host);
-int      zh_dhcp_static_delete(const char *mac);
-void     zh_dhcp_info(zh_sb_t *sb);        /* JSON object fragment with the configuration */
-
 /* ---- stats / log ---------------------------------------------------------- */
 #define ZH_QLOG_SIZE   4096
 #define ZH_HIST_SLOTS  144                  /* 24 h of 10-minute buckets */
@@ -281,10 +173,11 @@ void     zh_dhcp_info(zh_sb_t *sb);        /* JSON object fragment with the conf
 
 typedef struct {
     uint64_t seq;
-    uint64_t ts_ms;
-    zh_addr_t client;
+    uint64_t ts_ms;                         /* wall clock */
+    uint32_t client;                        /* network order, 0 if hidden */
     uint16_t qtype;
-    uint8_t  status, upstream, group;
+    uint8_t  status;
+    uint8_t  upstream;                      /* 255 = none */
     uint32_t latency_ms;
     char     domain[160];
 } zh_logent_t;
@@ -299,16 +192,13 @@ extern const char *const ZH_QT_NAMES[ZH_QT_SLOTS];
 extern const char *const ZH_ST_NAMES[ZH_ST_MAX];
 
 void   zh_stats_init(void);
-void   zh_stats_record(const zh_addr_t *client, uint16_t qtype, int status, const char *domain,
-                       uint32_t latency_ms, int upstream, int group);
+void   zh_stats_record(uint32_t client_net, uint16_t qtype, int status, const char *domain,
+                       uint32_t latency_ms, int upstream);
 void   zh_stats_tick(void);
-void   zh_stats_shutdown(void);
 size_t zh_log_count(void);
 const zh_logent_t *zh_log_get(size_t newest_first_index);
 size_t zh_unique_clients(void);
 int    zh_hist_get(size_t i, uint64_t *epoch10, uint32_t *total, uint32_t *blocked, uint32_t *cached);
-size_t zh_longterm_days(size_t days, uint64_t *day_epoch, uint64_t (*vals)[4], size_t cap);   /* total, blocked, cached, forwarded */
-size_t zh_replayed(void);
 
 enum { ZH_TOP_DOMAINS = 0, ZH_TOP_BLOCKED = 1, ZH_TOP_CLIENTS = 2 };
 typedef struct { char key[ZH_NAME_MAX]; uint64_t count; } zh_top_item_t;
@@ -324,21 +214,18 @@ int    zh_sync_apply(const uint8_t *payload, size_t len);
 /* ---- http api ----------------------------------------------------------- */
 typedef struct { int status; const char *ctype; char *body; size_t len; int static_body; } zh_resp_t;
 int    zh_api_handle(const char *method, const char *path, const char *body, size_t body_len,
-                     const char *token, const zh_addr_t *peer, int via_tls, zh_resp_t *resp);
+                     const char *token, uint32_t peer_ip_net, zh_resp_t *resp);
 
-/* ---- lifecycle ------------------------------------------------------------ */
+/* ---- lifecycle (called from zchg_main.c / zchg_http.c) ------------------- */
 int    zh_init(zchg_transport_server_t *srv);
 void   zh_fill_fds(fd_set *rd, int *maxfd);
 void   zh_service(fd_set *rd);
 void   zh_tick(void);
-void   zh_shutdown(void);
 void   zh_request_reload(void);          /* async-signal-safe */
 void   zh_drop_privileges(void);
 int    zh_blocking_active(void);
 void   zh_gravity_update_start(void);
 void   zh_gravity_tick(time_t now);
-int    zh_gravity_last_rc(void);
-long   zh_gravity_last_run(void);
 int    zh_server_handle_sync_frame(const zchg_frame_t *frame);
 
 #endif /* ZCHG_HOLE_H */

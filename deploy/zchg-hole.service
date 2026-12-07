@@ -1,0 +1,25 @@
+[Unit]
+Description=ZCHG Sinkhole (DNS ad-blocking resolver + admin on the ZCHG front door)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/zchg-hole.env
+WorkingDirectory=/opt/zchg-hole
+ExecStart=/opt/zchg-hole/zchg_daemon
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+User=zchg-hole
+Group=zchg-hole
+StateDirectory=zchg-hole
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/zchg-hole
+
+[Install]
+WantedBy=multi-user.target

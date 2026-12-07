@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZCHG Sinkhole</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--line:#d9dce1;--acc:#0b6bcb;--bad:#c0392b;--ok:#1e8449}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e8eb;--mut:#9aa0a8;--card:#1d2026;--line:#2c3038;--acc:#5aa9ff;--bad:#ff7b6b;--ok:#4cc38a}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:16px;margin:0;flex:1}main{padding:16px;display:grid;gap:16px;max-width:1200px;margin:auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.card{background:var(--card);border-radius:8px;padding:12px}.card b{display:block;font-size:22px}.card span{color:var(--mut);font-size:12px}
+section{background:var(--card);border-radius:8px;padding:12px;overflow-x:auto}h2{font-size:13px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+button,input,select{font:inherit;padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.bad{color:var(--bad)}.ok{color:var(--ok)}.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+#bars{display:flex;align-items:flex-end;height:70px;gap:1px}#bars div{flex:1;background:var(--acc);position:relative;min-height:1px}#bars div i{position:absolute;bottom:0;left:0;right:0;background:var(--bad)}
+#login{max-width:340px;margin:20vh auto;display:grid;gap:8px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+</style></head><body>
+<div id="login" hidden><h1>ZCHG Sinkhole</h1><input id="tok" type="password" placeholder="admin token" autocomplete="current-password"><button class="p" id="go">Sign in</button><span id="lerr" class="bad"></span></div>
+<div id="app" hidden>
+<header><h1>ZCHG Sinkhole <small id="ver" style="color:var(--mut)"></small></h1><span id="bstate"></span>
+<button id="b5">Disable 5 min</button><button id="b0">Toggle blocking</button><button id="out">Sign out</button></header>
+<main>
+<div class="cards" id="cards"></div>
+<section><h2>Queries, last 24 h (blue = total, red = blocked)</h2><div id="bars"></div></section>
+<div class="two">
+<section><h2>Top permitted</h2><table id="t_dom"></table></section>
+<section><h2>Top blocked</h2><table id="t_blk"></table></section>
+<section><h2>Top clients</h2><table id="t_cli"></table></section>
+<section><h2>Upstreams</h2><table id="t_up"></table></section>
+</div>
+<section><h2>Domain lists</h2>
+<div class="row"><select id="l_list"><option>deny</option><option>allow</option></select><input id="l_dom" placeholder="example.com" size="26"><label><input type="checkbox" id="l_wc"> subdomains</label><input id="l_cm" placeholder="comment" size="18"><button class="p" id="l_add">Add</button><input id="q_dom" placeholder="check a domain" size="20"><button id="q_go">Check</button><span id="q_res"></span></div>
+<table id="t_lists"></table></section>
+<section><h2>Gravity &amp; cluster</h2><div class="row"><button id="g_up">Update lists</button><button id="g_re">Reload</button><button id="c_fl">Flush cache</button><button id="s_push">Push sync</button></div><div id="gstat"></div></section>
+<section><h2>Query log</h2><div class="row"><input id="f_dom" placeholder="filter domain"><select id="f_st"><option value="">all</option><option value="3">blocked (gravity)</option><option value="4">blocked (deny)</option><option value="5">blocked (CNAME)</option><option value="2">cached</option><option value="1">forwarded</option><option value="6">local</option><option value="7">failed</option></select></div>
+<table id="t_q"></table></section>
+</main></div>
+<script>
+const $=id=>document.getElementById(id);let T=sessionStorage.getItem('zhtok')||'';
+const ST=['?','forwarded','cached','gravity','deny','cname','local','failed','refused','special'],QT={1:'A',28:'AAAA',12:'PTR',65:'HTTPS',5:'CNAME',15:'MX',16:'TXT',33:'SRV'};
+async function api(p,body){const o={headers:{'X-ZH-Token':T}};if(body!==undefined){o.method='POST';o.body=new URLSearchParams(body).toString();o.headers['Content-Type']='application/x-www-form-urlencoded'}
+const r=await fetch(p,o);if(r.status===401||r.status===429){show(false);$('lerr').textContent=r.status===429?'too many attempts':'invalid token';throw 0}return r.json()}
+function td(tr,t,c){const e=document.createElement('td');e.textContent=t;if(c)e.className=c;tr.appendChild(e);return e}
+function fill(id,head,rows){const t=$(id);t.replaceChildren();if(head){const h=document.createElement('tr');head.forEach(x=>{const e=document.createElement('th');e.textContent=x;h.appendChild(e)});t.appendChild(h)}rows.forEach(r=>t.appendChild(r))}
+function row(cells){const tr=document.createElement('tr');cells.forEach(c=>Array.isArray(c)?td(tr,c[0],c[1]):td(tr,c));return tr}
+function show(a){$('app').hidden=!a;$('login').hidden=a}
+async function refresh(){try{
+const s=await api('/api/summary');$('ver').textContent='v'+s.version;
+$('bstate').textContent=s.blocking?'blocking ON':'blocking OFF';$('bstate').className=s.blocking?'ok':'bad';
+const c=[['Queries',s.total],['Blocked',s.blocked+' ('+s.blocked_pct+'%)'],['Cached',s.cached],['Forwarded',s.forwarded],['Failed',s.failed],['Clients',s.unique_clients],['Gravity',s.gravity_domains],['Cache',s.cache.entries+'/'+s.cache.capacity]];
+$('cards').replaceChildren(...c.map(x=>{const d=document.createElement('div');d.className='card';const b=document.createElement('b');b.textContent=x[1];const sp=document.createElement('span');sp.textContent=x[0];d.append(b,sp);return d}));
+const h=await api('/api/history');const mx=Math.max(1,...h.slots.map(x=>x[1]));$('bars').replaceChildren(...h.slots.map(x=>{const d=document.createElement('div');d.style.height=(x[1]/mx*100)+'%';d.title=new Date(x[0]*1000).toLocaleTimeString()+': '+x[1]+' total, '+x[2]+' blocked';const i=document.createElement('i');i.style.height=(x[1]?x[2]/x[1]*100:0)+'%';d.appendChild(i);return d}));
+for(const [k,id] of [['domains','t_dom'],['blocked','t_blk'],['clients','t_cli']]){const t=await api('/api/top?kind='+k+'&n=10');fill(id,null,t.top.map(x=>row([x.key,String(x.count)])))}
+const u=await api('/api/upstreams');fill('t_up',['address','rtt ms','ok','failed'],u.upstreams.map(x=>row([x.address,x.rtt_ema_ms.toFixed(1),String(x.ok),String(x.failed)])));
+const l=await api('/api/lists');const lr=[];for(const k of ['deny','allow'])l[k].forEach(e=>{const tr=row([k,(e.wildcard?'*.':'')+e.domain,e.comment]);const b=document.createElement('button');b.textContent='remove';b.onclick=async()=>{await api('/api/lists/delete',{list:k,domain:e.domain});refresh()};td(tr,'').appendChild(b);lr.push(tr)});fill('t_lists',['list','domain','comment',''],lr);
+const g=await api('/api/gravity'),p=await api('/api/peers');$('gstat').textContent=g.domains+' gravity domains'+(g.updating?' (updating...)':'')+' | peers: '+(p.peers.join(', ')||'none')+' | sync pushed '+p.pushed+' applied '+p.applied;
+let qs='/api/queries?limit=100';if($('f_st').value)qs+='&status='+$('f_st').value;if($('f_dom').value)qs+='&domain='+encodeURIComponent($('f_dom').value);
+const q=await api(qs);fill('t_q',['time','client','type','domain','status','ms'],q.queries.map(x=>row([new Date(x.ts).toLocaleTimeString(),x.client,QT[x.type]||String(x.type),x.domain,[ST[x.status],x.status>=3&&x.status<=5?'bad':''],String(x.latency_ms)])))
+}catch(e){}}
+$('go').onclick=async()=>{T=$('tok').value;sessionStorage.setItem('zhtok',T);$('lerr').textContent='';try{await api('/api/summary');show(true);refresh()}catch(e){}};
+$('out').onclick=()=>{sessionStorage.removeItem('zhtok');T='';show(false)};
+$('b5').onclick=async()=>{await api('/api/blocking',{enabled:'0',minutes:'5'});refresh()};
+$('b0').onclick=async()=>{const s=await api('/api/summary');await api('/api/blocking',{enabled:s.blocking?'0':'1'});refresh()};
+$('l_add').onclick=async()=>{await api('/api/lists',{list:$('l_list').value,domain:$('l_dom').value,wildcard:$('l_wc').checked?'1':'0',comment:$('l_cm').value});$('l_dom').value='';refresh()};
+$('q_go').onclick=async()=>{const r=await api('/api/lookup?domain='+encodeURIComponent($('q_dom').value));$('q_res').textContent=r.verdict||r.message};
+$('g_up').onclick=async()=>{await api('/api/gravity/update',{});refresh()};$('g_re').onclick=async()=>{await api('/api/gravity/reload',{});refresh()};
+$('c_fl').onclick=()=>api('/api/cache/flush',{});$('s_push').onclick=()=>api('/api/sync/push',{});
+$('f_st').onchange=$('f_dom').onchange=refresh;
+if(T){show(true);refresh()}else show(false);setInterval(()=>{if(!$('app').hidden)refresh()},5000);
+</script></body></html>

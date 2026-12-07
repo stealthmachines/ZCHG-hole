@@ -1,0 +1,35 @@
+#!/bin/sh
+# zchg-gravity - download the block lists named in $ZH_DATA_DIR/adlists.txt.
+# The daemon parses the downloaded files itself (hosts, plain domains, ||d^ adblock,
+# dnsmasq address=/d/ip) and reloads when this script exits 0.
+# A failed download keeps the previous copy of that list.
+set -u
+DIR="${ZH_DATA_DIR:-/var/lib/zchg-hole}"
+LISTS="$DIR/adlists.txt"
+OUT="$DIR/lists"
+mkdir -p "$OUT" || exit 1
+[ -r "$LISTS" ] || { echo "no $LISTS"; exit 1; }
+
+keep=""; ok=0; fail=0
+while IFS= read -r url; do
+  url=$(printf %s "$url" | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+  [ -n "$url" ] || continue
+  case "$url" in http://*|https://*) ;; *) echo "skip (only http/https allowed): $url"; continue;; esac
+  id=$(printf %s "$url" | sha1sum | cut -c1-16)
+  dest="$OUT/$id.list"; tmp="$OUT/.dl.$id.$$"
+  keep="$keep $id.list"
+  if curl -fsSL --proto '=http,https' --max-time 180 --retry 2 -o "$tmp" "$url" \
+     && [ "$(wc -l < "$tmp")" -ge 5 ] && ! head -c 512 "$tmp" | grep -qi '<html'; then
+    mv "$tmp" "$dest"; ok=$((ok+1)); echo "ok   $url ($(wc -l < "$dest") lines)"
+  else
+    rm -f "$tmp"; fail=$((fail+1)); echo "FAIL $url (keeping previous copy if any)"
+  fi
+done < "$LISTS"
+
+# drop lists no longer referenced
+for f in "$OUT"/*.list; do
+  [ -e "$f" ] || continue
+  case " $keep " in *" $(basename "$f") "*) ;; *) rm -f "$f"; echo "removed stale $(basename "$f")";; esac
+done
+echo "gravity: $ok updated, $fail failed"
+[ "$ok" -gt 0 ] || [ "$fail" -eq 0 ]

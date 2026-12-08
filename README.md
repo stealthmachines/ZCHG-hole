@@ -1,3 +1,11 @@
+# ZCHG Sinkhole — a proprietary Pi-hole built on ZCHG v0.6 
+(ZCHG v0.6 = https://github.com/ZCHGorg/NGINX-HDGL)
+
+A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
+ZCHG v0.6 daemon (same select loop, same HTTP front door, same HMAC frames).
+One binary, ~11 MB RSS with an 80k-domain list loaded, no PHP, no SQLite, no dnsmasq.
+
+
 # 1) Place both the .zip and the .sh enclosed in this zip into your working directory.  [You can use Filezilla](https://filezilla-project.org/), which is nice for transferring files to Proxmox with ease.
 
 

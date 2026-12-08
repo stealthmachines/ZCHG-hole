@@ -5,6 +5,7 @@ A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
 ZCHG v0.6 daemon (same select loop, same HTTP front door, same HMAC frames).
 One binary, ~11 MB RSS with an 80k-domain list loaded, no PHP, no SQLite, no dnsmasq.
 
+https://zchg.org/t/zchg-hole-a-simple-pihole-alternative/1271
 
 # 1) Place both the .zip and the .sh enclosed in this zip into your working directory.  [You can use Filezilla](https://filezilla-project.org/), which is nice for transferring files to Proxmox with ease.
 
@@ -248,13 +249,6 @@ All suites pass, also under ASan/UBSan, plus 30k fuzzed packets.
 ---
 
 ## :construction: Honest status
-
-[details="Not verified on real hardware"]
-- The Proxmox script (`pct`) and the systemd start have not been run end to end on a live host since the latest installer rewrite
-- IPv6 on a live socket (the test sandbox has no IPv6)
-- DoH (code written, tested only for DoT)
-- DHCP with real broadcast clients (tested via unicast to the server)
-[/details]
 
 [details="Not built"]
 - Local DNSSEC validation

@@ -1,4 +1,4 @@
-# ZCHG Sinkhole — a proprietary Pi-hole built on ZCHG v0.6
+# ZCHG Sinkhole — a proprietary Pi-hole built on ZCHG v0.6 (https://github.com/ZCHGorg/NGINX-HDGL)
 
 A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
 ZCHG v0.6 daemon (same select loop, same HTTP front door, same HMAC frames).

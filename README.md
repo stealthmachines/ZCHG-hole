@@ -7,7 +7,8 @@ IP=192.168.0.77/24 ./proxmox-create-lxc.sh zchg-sinkhole.zip
 ```
 
 # 3) If successful, your installer will provide you with the rest of the instructions, which should look like this:
-![image|690x217](upload://defYlFkMafngNdXDXGqeBtzlC5O.png)
+<img width="1023" height="323" alt="image" src="https://github.com/user-attachments/assets/3d700cfa-a6e6-4274-9c9f-6bdeb0f287e3" />
+
 
 ```
 ZCHG Sinkhole installed.
@@ -23,7 +24,8 @@ Token:  pct exec 100 -- cat /var/lib/zchg-hole/admin.token
 ```
 
 # 4) From here, your Dashboard should be ready in e.g. Mozilla Firefox or Internet Explorer, which of this writing looks like this:
-![image|690x387](upload://5KVUruVXB1r2Gx5jtMWzd0gzSi2.png)
+<img width="1823" height="1024" alt="image" src="https://github.com/user-attachments/assets/6e2c44cd-c50c-4643-8d1e-2c068dd1ab6d" />
+
 
 
 

@@ -1,4 +1,4 @@
-# ZCHG Sinkhole — a proprietary Pi-hole built on ZCHG v0.6 
+# ZCHG Sinkhole — a proprietary sinkhole built on ZCHG v0.6 
 (ZCHG v0.6 = https://github.com/ZCHGorg/NGINX-HDGL)
 
 A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
@@ -16,7 +16,7 @@ One binary, ~11 MB RSS with an 80k-domain list loaded, no PHP, no SQLite, no dns
 | gravity-sync / Orbital Sync | HMAC-signed FILESWAP frames, last-writer-wins + tombstones | `src/zh_sync.c` |
 | `pihole -w/-b`, custom DNS, conditional forwarding | API + `custom.tsv`, `local.hosts`, `forward.conf` | `zh_lists.c` |
 
-Pi-hole features reproduced: gravity blocking (hosts, plain, `||d^`, `address=/d/`), allow/deny lists
+Features reproduced: gravity blocking (hosts, plain, `||d^`, `address=/d/`), allow/deny lists
 with wildcard option, null/NXDOMAIN/custom-IP blocking, **CNAME-chain inspection** (cloaking defence),
 local DNS records + automatic PTR, bogus-priv + non-FQDN never leaked upstream, Firefox DoH canary,
 temporary disable (timed), per-client rate limit, privacy levels 0-3, query log, top domains/clients,

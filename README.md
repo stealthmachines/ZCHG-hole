@@ -32,6 +32,8 @@ Token:  pct exec 100 -- cat /var/lib/zchg-hole/admin.token
 
 # 4) From here, your Dashboard should be ready in e.g. Mozilla Firefox or Internet Explorer, which of this writing looks like this:
 <img width="1823" height="1024" alt="image" src="https://github.com/user-attachments/assets/6e2c44cd-c50c-4643-8d1e-2c068dd1ab6d" />
+<img width="1915" height="979" alt="image" src="https://github.com/user-attachments/assets/2ceaec01-749a-46a2-bbcd-9c4cab758a4d" />
+
 
 # ZCHG Sinkhole v0.3
 

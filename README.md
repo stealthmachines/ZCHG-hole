@@ -5,6 +5,10 @@ A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
 ZCHG v0.6 daemon (same select loop, same HTTP front door, same HMAC frames).
 One binary, ~11 MB RSS with an 80k-domain list loaded, no PHP, no SQLite, no dnsmasq.
 
+[Last year, I developed a couple of stacks of privacy tools which were powerful](https://forum.zchg.org/t/lxc-secure-dns-stack-for-cloudflare-using-unbound-pihole-tor-repressed-avahi/626), and popular, [and maybe even relatively private](https://forum.zchg.org/t/lxc-tor-pihole-unbound-dnssec-anonymous-recursive-secure-dns/621), but also - it was a stack.  Rather too complicated.  
+
+So, I did what anyone would do, I consolidated all of those stack's purposes (**Unbound, Avahi, Pihole, Tor, DHCP, DoH, DoT, DNSSEC, NGINX, Tor being also our very own Analog-over-Digital HDGL, etc.) in one solution**, I flavored it all in C to make sure it was also lightning fast, and then I made it so you can monitor & modify it all from a simple browser-based dashboard.  Voila!  Enjoy.
+
 # 1) Place both the .zip and the .sh enclosed in this zip into your working directory.  [You can use Filezilla](https://filezilla-project.org/), which is nice for transferring files to Proxmox with ease.
 
 

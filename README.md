@@ -1,4 +1,4 @@
-# ZCHG Sinkhole — a proprietary Pi-hole built on ZCHG v0.6 
+# ZCHG Sinkhole — a proprietary sinkhole built on ZCHG v0.6 
 (ZCHG v0.6 = https://github.com/ZCHGorg/NGINX-HDGL)
 
 A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
@@ -35,7 +35,7 @@ Token:  pct exec 100 -- cat /var/lib/zchg-hole/admin.token
 
 # :shield: ZCHG Sinkhole 0.2
 
-### A Pi-hole replacement in one C binary, built on the ZCHG v0.6 daemon
+### A sinkhole in one C binary, built on the ZCHG v0.6 daemon
 
 **DNS** (UDP/TCP, IPv4 + IPv6, DoT/DoH upstreams) · **Blocking** (gravity, wildcard, regex, per-group) · **DHCPv4** · **HTTPS admin UI + API** · **Persistent history** · **Multi-node list sync**
 

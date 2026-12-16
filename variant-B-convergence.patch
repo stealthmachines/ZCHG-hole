@@ -1,0 +1,352 @@
+LICENSE NOTICE (the LICENSE of ZCHG Sinkhole v0.06, repeated here)
+LICENSING - ALL LICENSING, AS APPLICABLE, for 'NGINX' original files retain their original licensing.
+
+All files diverging at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+diff --git a/Makefile b/Makefile
+index 2bb408b..12a5ed1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -37,6 +37,7 @@ SOURCES         = $(SRCDIR)/zchg_main.c \
+ 				  $(SRCDIR)/zh_tunnel.c \
+ 				  $(SRCDIR)/zh_hdglfwd.c \
+ 				  $(SRCDIR)/zh_pipe.c \
++				  $(SRCDIR)/zh_converge.c \
+ 				  $(SRCDIR)/zh_config.c \
+ 				  $(SRCDIR)/zh_lists.c \
+ 				  $(SRCDIR)/zh_stats.c \
+diff --git a/include/zchg_core.h b/include/zchg_core.h
+index 8a8b373..5ec9763 100644
+--- a/include/zchg_core.h
++++ b/include/zchg_core.h
+@@ -45,7 +45,8 @@ typedef enum {
+     zchg_FRAME_ACK        = 0x06,
+     zchg_FRAME_ERROR      = 0x07,
+     zchg_FRAME_TUNNEL     = 0x08,   /* Phase 6(a): proxied TCP traffic, hdgl-encoded - see zh_tunnel.c */
+-    zchg_FRAME_DNSFWD     = 0x09    /* DNS query forwarded to/answered by a cluster peer - see zh_hdglfwd.c */
++    zchg_FRAME_DNSFWD     = 0x09,   /* DNS query forwarded to/answered by a cluster peer - see zh_hdglfwd.c */
++    zchg_FRAME_LOCK       = 0x0A    /* a peer's digest, for the convergence lock - see zh_converge.c */
+ } zchg_frame_type_t;
+ 
+ /* Frame header (binary packed, no padding) */
+diff --git a/include/zchg_hole.h b/include/zchg_hole.h
+index e8cae14..b664161 100644
+--- a/include/zchg_hole.h
++++ b/include/zchg_hole.h
+@@ -378,6 +378,12 @@ int      zh_tunnel_handle_frame(const zchg_frame_t *frame);
+  * answers to their POLL requests. */
+ #define  ZH_TUNNEL_REPLY_MAX (64u << 10)
+ int      zh_tunnel_nat_peer(uint32_t ip);
++void     zh_tunnel_nat_learn(uint32_t ip);                         /* a peer that polls us cannot be dialled: remember it */
++/* zh_converge.c: peers admitted by a converged state, not an address (ZH_CONVERGE=1) */
++int      zh_converge_enabled(void);
++int      zh_converge_admits(uint32_t ip);                          /* locked and heard from lately */
++void     zh_converge_handle_frame(const zchg_frame_t *frame);
++void     zh_converge_tick(uint64_t now_ms);
+ void     zh_tunnel_learn_answer(const uint8_t *msg, size_t len);   /* every reply the sinkhole sends a client (the exit's allow-list of addresses) */
+ 
+ /* the hybrid pipe as an optional peer transport (zh_pipe.c; ZH_PIPE=1) */
+diff --git a/src/zchg_http.c b/src/zchg_http.c
+index ab3a1d8..1df05ce 100644
+--- a/src/zchg_http.c
++++ b/src/zchg_http.c
+@@ -781,7 +781,8 @@ static int zchg_http_response_frame_upload(zchg_transport_server_t *server, zchg
+     if (zchg_http_peer_ip_from_fd(conn->fd, &peer_ip) == 0 &&
+         frame.header.source_ip != 0 &&
+         frame.header.source_ip != peer_ip &&
+-        !zh_tunnel_nat_peer(frame.header.source_ip)) {      /* a peer behind NAT arrives from its router's address */
++        !zh_tunnel_nat_peer(frame.header.source_ip) &&      /* a peer behind NAT arrives from its router's address */
++        frame.header.type != zchg_FRAME_LOCK && !zh_converge_admits(frame.header.source_ip)) {   /* or it has locked with us (zh_converge.c): then from any address */
+         if (frame.payload) {
+             free(frame.payload);
+         }
+@@ -1541,6 +1542,8 @@ int zchg_server_handle_frame(zchg_transport_server_t *server, int conn_fd, zchg_
+             return zh_tunnel_handle_frame(frame);
+         case zchg_FRAME_DNSFWD:
+             return zh_hdglfwd_handle_frame(frame);
++        case zchg_FRAME_LOCK:
++            zh_converge_handle_frame(frame); return 0;
+         case zchg_FRAME_FETCH: {
+             zchg_frame_t *response = NULL;
+             int rc = zchg_handle_fetch_frame(server, frame, &response);
+diff --git a/src/zh_config.c b/src/zh_config.c
+index c2ea5ca..3a50a19 100644
+--- a/src/zh_config.c
++++ b/src/zh_config.c
+@@ -189,6 +189,8 @@ static const zhc_field_t FIELDS[] = {
+       "Local address:port the tunnel accepts connections on (the \"home\" side)." },
+     { "ZH_TUNNEL_TRANSPARENT", "Tunnel", ZHC_BOOL, "0",         1, 0,
+       "Home node as the LAN's gateway: the firewall REDIRECTs every TCP connection to ZH_TUNNEL_LISTEN, its real destination is carried through the tunnel and dialed from the exit node, and only addresses this sinkhole answered for are opened." },
++    { "ZH_CONVERGE",       "Tunnel", ZHC_BOOL, "0",             1, 0,
++      "Admit cluster peers by a converged state (a digest each node folds toward its peers, locked within Hamming 3), not by the address a frame comes from." },
+     { "ZH_TUNNEL_EXIT",    "Tunnel", ZHC_BOOL, "0",             1, 0,
+       "Exit node: dial only public addresses for tunnelled connections (never loopback, private or link-local)." },
+     { "ZH_TUNNEL_PEER",    "Tunnel", ZHC_STR,  "",               1, 0,
+diff --git a/src/zh_converge.c b/src/zh_converge.c
+new file mode 100644
+index 0000000..9136d3b
+--- /dev/null
++++ b/src/zh_converge.c
+@@ -0,0 +1,144 @@
++/*
++ * zh_converge.c - peers are admitted by a state they converge on, not by an address.
++ *
++ * Ported from HDGL-fabric (hdgl_genome_fabric.c, hdgl_peer_discovery.hdgl), where nodes carry no names: each gossips a 32-bit digest (dn_aggregate), folds
++ * the peer's into its own by an exponential average (alpha 0.3), and when the two are within Hamming distance 4 of each other that is GENOME-LOCK.
++ *
++ * Here, with ZH_CONVERGE=1:
++ *   - every node starts from a digest it makes on boot with the tree's keyed mix (secret + a boot nonce): different on each node, never written anywhere;
++ *   - it sends the digest in a LOCK frame (signed with the cluster secret like every frame) to each peer, and folds each peer's digest into its own
++ *     (the integer form of 0.3*peer + 0.7*self, snapping to the peer when they are within 3);
++ *   - a peer is LOCKED while its last digest is within Hamming 3 of ours; a locked peer's frames are admitted from whatever address they arrive from
++ *     (the address the daemon compares a frame's source to, and the ZH_TUNNEL_NAT_PEERS list, stop being required), and a peer that polls us is
++ *     remembered as one that cannot be dialled: the return path is the lane it came in on.
++ * The LOCK frame itself is exempt from the address check (it is how a locked state comes about, and it only moves digests).
++ * Peers still start from addresses (ZH_PEERS) as places to knock, as the fabric's sector list does; they are not what makes a peer trusted.
++ */
++#define _POSIX_C_SOURCE 200809L
++#define _DEFAULT_SOURCE
++#include "zchg_hole.h"
++#include "zchg_lattice.h"
++#include "zchg_transport.h"
++#include "../aether/ae4.h"
++#include <arpa/inet.h>
++#include <errno.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <pthread.h>
++#include <time.h>
++#include <unistd.h>
++
++#define CV_MAX 16
++#define CV_HAMMING 4
++#define CV_TTL_MS 15000
++typedef struct { uint32_t ip, dn; int locked; uint64_t seen_ms; } cv_peer_t;
++static int       g_on = -1, g_debug;
++static uint32_t  g_dn;
++static cv_peer_t g_p[CV_MAX]; static int g_np;
++static uint64_t  g_last_ms;
++static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;   /* the digest and the table: the main loop folds, the sender thread reads */
++static int       g_thread;
++
++int zh_converge_enabled(void) {
++    if (g_on < 0) {
++        const char *e = getenv("ZH_CONVERGE"); g_on = e && atoi(e) != 0;
++        const char *d = getenv("ZH_TUNNEL_DEBUG"); g_debug = d && atoi(d) != 0;
++    }
++    return g_on && ZH.srv != NULL;
++}
++static uint64_t now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000; }
++static int hamming(uint32_t a, uint32_t b) { return __builtin_popcount(a ^ b); }
++static void own_digest(void) {
++    if (g_dn) return;
++    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
++    uint8_t nonce[16]; uint64_t n0 = (uint64_t)ts.tv_nsec ^ ((uint64_t)ts.tv_sec << 20), n1 = (uint64_t)getpid() * 0x9E3779B97F4A7C15ULL;
++    memcpy(nonce, &n0, 8); memcpy(nonce + 8, &n1, 8);
++    uint8_t t[64]; ae4_mix(ZH.srv->cluster_secret, ZH.srv->secret_len, "zh-dn", 5, nonce, sizeof nonce, t, 64);   /* bytes 32.. diffuse (aether/pipe_auth.h) */
++    memcpy(&g_dn, t + 32, 4); if (!g_dn) g_dn = 1;
++}
++static cv_peer_t *peer_of(uint32_t ip, int create) {
++    for (int i = 0; i < g_np; i++) if (g_p[i].ip == ip) return &g_p[i];
++    if (!create || g_np >= CV_MAX) return NULL;
++    g_p[g_np] = (cv_peer_t){ .ip = ip }; return &g_p[g_np++];
++}
++static uint32_t fold(uint32_t self, uint32_t peer) {                        /* 0.3 * peer + 0.7 * self, to a whole number; exact once they are within 3 */
++    int64_t d = (int64_t)peer - (int64_t)self; int64_t step = d * 3 / 10;
++    if (step == 0 && d != 0) step = d > 0 ? 1 : -1;
++    return (uint32_t)((int64_t)self + step);
++}
++static const char *ipstr(uint32_t ip, char *b) { struct in_addr a = { ip }; inet_ntop(AF_INET, &a, b, INET_ADDRSTRLEN); return b; }
++
++int zh_converge_admits(uint32_t ip) {
++    if (!zh_converge_enabled()) return 0;
++    pthread_mutex_lock(&g_mu);
++    cv_peer_t *p = peer_of(ip, 0);
++    int ok = p && p->locked && now_ms() - p->seen_ms < CV_TTL_MS;
++    pthread_mutex_unlock(&g_mu);
++    return ok;
++}
++void zh_converge_handle_frame(const zchg_frame_t *frame) {
++    if (!zh_converge_enabled() || !frame || !frame->payload || frame->payload_len < 4) return;
++    { static int said; if (g_debug && said < 3) { said++; char b[INET_ADDRSTRLEN]; fprintf(stderr, "[ZH] converge: a digest arrived from %s\n", ipstr(frame->header.source_ip, b)); } }
++    uint32_t peer_dn; memcpy(&peer_dn, frame->payload, 4);
++    pthread_mutex_lock(&g_mu);
++    own_digest();
++    cv_peer_t *p = peer_of(frame->header.source_ip, 1);
++    if (!p) { pthread_mutex_unlock(&g_mu); return; }
++    p->dn = peer_dn; p->seen_ms = now_ms();
++    g_dn = fold(g_dn, peer_dn);
++    int h = hamming(g_dn, peer_dn), lock = h < CV_HAMMING;
++    if (lock != p->locked && g_debug) { char b[INET_ADDRSTRLEN]; fprintf(stderr, "[ZH] converge: %s with %s (hamming %d, digest %08x)\n", lock ? "LOCKED" : "lock lost", ipstr(p->ip, b), h, g_dn); }
++    p->locked = lock;
++    pthread_mutex_unlock(&g_mu);
++}
++static void send_to(uint32_t ip, uint32_t dn, int via_outbox) {
++    zchg_frame_t f; memset(&f, 0, sizeof f);
++    f.header.version = zchg_FRAME_VERSION; f.header.type = zchg_FRAME_LOCK; f.header.source_ip = ZH.srv->local_ip;
++    f.header.timestamp = (uint64_t)time(NULL) * 1000ULL; f.header.payload_len = 4; f.payload_len = 4;
++    f.payload = malloc(4); if (!f.payload) return; memcpy(f.payload, &dn, 4);
++    if (via_outbox) { (void)zh_tunnel_outbox_put(ip, &f); free(f.payload); return; }       /* cannot be dialled: it takes it from its poll reply */
++    zchg_frame_t *resp = NULL;
++    int st = 0; errno = 0;
++    int rc = zchg_client_send_frame(ZH.srv, ip, 0, &f, &resp, &st);
++    { static int said; if (g_debug && said < 3) { said++; char b[INET_ADDRSTRLEN]; fprintf(stderr, "[ZH] converge: sent a digest to %s (rc %d, http %d, errno %d)\n", ipstr(ip, b), rc, st, errno); } }
++    if (resp) { if (resp->payload) free(resp->payload); free(resp); }
++    free(f.payload);
++}
++static void *sender_main(void *arg) {                                  /* dials the peers: off the main loop, or two nodes sending to each other at once wait on each other's reply */
++    (void)arg;
++    for (;;) {
++        usleep(500 * 1000);
++        uint32_t ips[CV_MAX + 16], dn; int n = 0;
++        pthread_mutex_lock(&g_mu);
++        dn = g_dn;
++        for (int i = 0; i < ZH.peer_count && n < CV_MAX; i++) if (ZH.peers[i] && ZH.peers[i] != ZH.srv->local_ip) ips[n++] = ZH.peers[i];
++        for (int i = 0; i < g_np && n < CV_MAX + 15; i++) {
++            int known = 0; for (int j = 0; j < n; j++) if (ips[j] == g_p[i].ip) known = 1;
++            if (!known && now_ms() - g_p[i].seen_ms < CV_TTL_MS) ips[n++] = g_p[i].ip;   /* a peer that knocked on us and is not in our list: answer it too */
++        }
++        pthread_mutex_unlock(&g_mu);
++        for (int i = 0; i < n; i++) if (!zh_tunnel_nat_peer(ips[i])) send_to(ips[i], dn, 0);
++    }
++    return NULL;
++}
++void zh_converge_tick(uint64_t unused_ms) {
++    (void)unused_ms;
++    if (!zh_converge_enabled()) return;
++    uint64_t now = now_ms(); if (now - g_last_ms < 500) return; g_last_ms = now;
++    pthread_mutex_lock(&g_mu); own_digest(); uint32_t dn = g_dn; pthread_mutex_unlock(&g_mu);
++    if (!g_thread) {
++        g_thread = 1; pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
++        if (pthread_create(&t, &a, sender_main, NULL) != 0) g_thread = 0;
++        if (g_debug) fprintf(stderr, "[ZH] converge: on, own digest %08x, %d peer(s) to knock on\n", dn, ZH.peer_count);
++    }
++    for (int i = 0; i < ZH.peer_count; i++) if (ZH.peers[i] && zh_tunnel_nat_peer(ZH.peers[i])) send_to(ZH.peers[i], dn, 1);     /* the outbox is the main loop's */
++    pthread_mutex_lock(&g_mu);
++    for (int i = 0; i < g_np; i++) {
++        if (zh_tunnel_nat_peer(g_p[i].ip) && now - g_p[i].seen_ms < CV_TTL_MS) { int known = 0; for (int j = 0; j < ZH.peer_count; j++) if (ZH.peers[j] == g_p[i].ip) known = 1; if (!known) send_to(g_p[i].ip, dn, 1); }
++        if (g_p[i].locked && now - g_p[i].seen_ms >= CV_TTL_MS) {
++            g_p[i].locked = 0; if (g_debug) { char b[INET_ADDRSTRLEN]; fprintf(stderr, "[ZH] converge: lock lost with %s (silent)\n", ipstr(g_p[i].ip, b)); }
++        }
++    }
++    pthread_mutex_unlock(&g_mu);
++}
+diff --git a/src/zh_core.c b/src/zh_core.c
+index 47dd2c1..4afb2f4 100644
+--- a/src/zh_core.c
++++ b/src/zh_core.c
+@@ -433,6 +433,7 @@ void zh_tick(void) {
+     zh_dns_tick(now);
+     zh_mdns_tick(now);
+     zh_pipe_tick();
++    zh_converge_tick(now);
+ 
+     static uint64_t last_slow;
+     if (now - last_slow >= 1000) {
+diff --git a/src/zh_pipe.c b/src/zh_pipe.c
+index b120116..0b62a4f 100644
+--- a/src/zh_pipe.c
++++ b/src/zh_pipe.c
+@@ -40,7 +40,7 @@ static void on_msg(void *user, uint32_t peer_ip, const uint8_t *msg, size_t n) {
+     zchg_frame_t f; memset(&f, 0, sizeof f);
+     int bad = zchg_frame_deserialize(copy, n, &f) != 0; free(copy); if (bad) return;
+     if (zchg_hmac_verify_frame(&f, srv->cluster_secret, srv->secret_len) != 0 || !zchg_timestamp_is_valid(f.header.timestamp) ||
+-        (f.header.source_ip != 0 && f.header.source_ip != peer_ip && !zh_tunnel_nat_peer(f.header.source_ip))) { free(f.payload); return; }
++        (f.header.source_ip != 0 && f.header.source_ip != peer_ip && !zh_tunnel_nat_peer(f.header.source_ip) && !zh_converge_admits(f.header.source_ip))) { free(f.payload); return; }
+     zchg_ch0_read(&srv->ch0, f.header.reserved);
+     zchg_server_handle_frame(srv, -1, &f);
+     free(f.payload);
+diff --git a/src/zh_tunnel.c b/src/zh_tunnel.c
+index 0141b2f..4b2ccaa 100644
+--- a/src/zh_tunnel.c
++++ b/src/zh_tunnel.c
+@@ -514,6 +514,12 @@ static tun_outbox_t g_outbox[ZH_TUNNEL_NAT_MAX];
+ static int      g_last_poll_full;
+ static struct timespec g_last_poll;
+ 
++void zh_tunnel_nat_learn(uint32_t ip) {
++    if (!ip) return;
++    for (int i = 0; i < g_nat_n; i++) if (g_nat[i] == ip) return;
++    if (g_nat_n < ZH_TUNNEL_NAT_MAX) { g_nat[g_nat_n++] = ip; if (g_debug) fprintf(stderr, "[ZH] tunnel: a peer that polls us cannot be dialled; its frames go out on its poll reply\n"); }
++}
++
+ int zh_tunnel_nat_peer(uint32_t ip) {
+     for (int i = 0; i < g_nat_n; i++) if (g_nat[i] == ip) return 1;
+     return 0;
+@@ -558,6 +564,7 @@ size_t zh_tunnel_take_reply(const zchg_frame_t *frame, uint8_t *out, size_t cap)
+     if (!g_enabled || !frame || !frame->payload || frame->payload_len < sizeof(tun_hdr_t)) return 0;
+     tun_hdr_t th; memcpy(&th, frame->payload, sizeof(th));
+     if (th.op != TUN_OP_POLL) return 0;
++    if (zh_converge_admits(frame->header.source_ip)) zh_tunnel_nat_learn(frame->header.source_ip);   /* it polls, so it cannot be dialled */
+     tun_outbox_t *o = outbox_for(frame->header.source_ip);
+     if (!o || o->len == 0) return 0;
+     size_t take = 0;
+@@ -587,8 +594,8 @@ static void take_polled(tun_lane_t *l, const uint8_t *p, size_t n) {
+         if (zchg_frame_deserialize(copy, fl, &f) == 0) {
+             if (zchg_hmac_verify_frame(&f, ZH.srv->cluster_secret, ZH.srv->secret_len) == 0 &&
+                 zchg_timestamp_is_valid(f.header.timestamp) && f.header.source_ip == l->peer_ip &&
+-                (f.header.type == zchg_FRAME_TUNNEL || f.header.type == zchg_FRAME_DNSFWD)) {
+-                if (f.header.type == zchg_FRAME_DNSFWD) zh_hdglfwd_handle_frame(&f); else zh_tunnel_handle_frame(&f);
++                (f.header.type == zchg_FRAME_TUNNEL || f.header.type == zchg_FRAME_DNSFWD || f.header.type == zchg_FRAME_LOCK)) {
++                if (f.header.type == zchg_FRAME_DNSFWD) zh_hdglfwd_handle_frame(&f); else if (f.header.type == zchg_FRAME_LOCK) zh_converge_handle_frame(&f); else zh_tunnel_handle_frame(&f);
+             }
+             else if (g_debug) fprintf(stderr, "[ZH] tunnel: dropped a polled frame that did not verify\n");
+             free(f.payload);
+diff --git a/tests/test_exit.py b/tests/test_exit.py
+index ab9b001..a8359fc 100644
+--- a/tests/test_exit.py
++++ b/tests/test_exit.py
+@@ -6,7 +6,7 @@ Runs inside its own network namespace (unshare -Urn: no real root, nothing on th
+   2. after the sinkhole answered for a name -> 203.0.113.5: the connection works, bytes exact both ways, and the target saw the EXIT node, not the client
+   3. an address the sinkhole never answered for stays refused even though it is the same network
+ """
+-import os, sys, subprocess, time, tempfile, shutil, socket, struct, threading, hashlib, random
++import re, os, sys, subprocess, time, tempfile, shutil, socket, struct, threading, hashlib, random
+ DAEMON = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./bin/zchg_daemon")
+ if os.environ.get("ZH_EXIT_NS") != "1":
+     try: r = subprocess.run(["unshare", "-Urn", sys.executable, "-I", os.path.abspath(__file__), DAEMON], env=dict(os.environ, ZH_EXIT_NS="1"))
+@@ -60,6 +60,7 @@ def start(ip, http, dns, peer, extra):
+                ZH_UPSTREAMS="127.0.0.1:%d" % UPPORT, ZH_ADMIN_TOKEN="exit-token-0123456789", ZH_GRAVITY_INTERVAL_H="0", ZH_DNS_BIND6="off", ZH_ADMIN_TLS_PORT="0", ZH_ADMIN_PLAIN="1",
+                ZH_PEERS=peer, ZH_PEER_PORT=str(http), ZH_SYNC_INTERVAL="3600", ZH_TUNNEL="1", ZH_TUNNEL_DEBUG="1")
+     env.update(extra)
++    if os.environ.get("ZH_CONVERGE_TEST"): env["ZH_CONVERGE"] = "1"
+     p = subprocess.Popen([DAEMON], env=env, stdout=open(d + "/o", "w"), stderr=open(d + "/e", "w")); nodes.append((p, d))
+ 
+ def ask(name):
+@@ -85,9 +86,17 @@ def through(dst, data, wait=15):
+     t.join(wait + 2); s.close(); return bytes(out)
+ 
+ try:
+-    start("127.0.0.38", 27401, 27412, "127.0.0.37", {"ZH_TUNNEL_EXIT": "1", "ZH_HDGL_UPSTREAM": "1", "ZH_TUNNEL_NAT_PEERS": "127.0.0.37"})
++    start("127.0.0.38", 27401, 27412, "127.0.0.37", {"ZH_TUNNEL_EXIT": "1", "ZH_HDGL_UPSTREAM": "1", **({} if os.environ.get("ZH_CONVERGE_TEST") else {"ZH_TUNNEL_NAT_PEERS": "127.0.0.37"})})
+     start("127.0.0.37", 27401, 27402, "127.0.0.38", {"ZH_TUNNEL_LISTEN": "127.0.0.1:%d" % TUNPORT, "ZH_TUNNEL_PEER": "127.0.0.38", "ZH_TUNNEL_TRANSPARENT": "1", "ZH_TUNNEL_PULL": "1", "ZH_UPSTREAMS": "hdgl://127.0.0.38", "ZH_ITERATIVE": "0"})
+     time.sleep(1.5)
++    if os.environ.get("ZH_CONVERGE_TEST"):
++        t0 = time.time()
++        while time.time() - t0 < 40 and not all("converge: LOCKED" in open(d + "/e").read() for p, d in nodes): time.sleep(0.5)
++        logs = [open(d + "/e").read() for p, d in nodes]
++        check("0. the two nodes lock on a converged digest without any list of identities (%.1f s)" % (time.time() - t0), all("converge: LOCKED" in l for l in logs))
++        digs = [re.findall(r"LOCKED with [0-9.]+ \(hamming (\d), digest ([0-9a-f]{8})", l) for l in logs]
++        hd = bin(int(digs[0][-1][1], 16) ^ int(digs[1][-1][1], 16)).count("1") if all(digs) else 99
++        check("   the digests are within Hamming 3 of each other (%d bits apart: %s)" % (hd, [x[-1][1] if x else None for x in digs]), hd < 4)
+     rnd = random.Random(9); data = bytes(rnd.randrange(256) for _ in range(20000)) + b"hello hello hello hello " * 500
+     got = through("203.0.113.5", b"x" * 128, wait=4)
+     check("1. no answer given yet: the connection to 203.0.113.5 gets nothing through (%r)" % (got,), not got and not seen_from)
+@@ -125,10 +134,13 @@ try:
+     check("5. 20 connections torn down in the middle: a new one still works (%.1f s)" % (time.time() - t0), ok5)
+     ok6 = all(through("203.0.113.5", probe, wait=10) == probe for _ in range(5))
+     check("6. and the next five too", ok6)
++    if os.environ.get("ZH_CONVERGE_TEST"):
++        check("8. the exit learned that home cannot be dialled from its poll, not from a list", "cannot be dialled" in open(nodes[0][1] + "/e").read())
+     for p, d in nodes: print("   (%s: %d genome restart(s))" % (d.split("-")[-1], open(d + "/e").read().count("shared genome with a peer starts again")))
+ finally:
+     for p, d in nodes:
+         p.terminate(); p.wait(timeout=5)
+         if fails: print(open(d + "/e").read()[-1800:])
+-        shutil.rmtree(d, ignore_errors=True)
++        if not os.environ.get("ZH_KEEP_LOGS"): shutil.rmtree(d, ignore_errors=True)
++        else: print("   logs kept in", d)
+ print("ALL PASSED" if not fails else f"{fails} FAILED"); sys.exit(1 if fails else 0)

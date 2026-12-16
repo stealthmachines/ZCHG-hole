@@ -34,14 +34,25 @@ Where two zips hold exactly the same files, the table says so. "Files" counts th
 
 ## The story in short
 
-The work ran for about a week, in four movements. The dates come from the version ledger; the reasons are as written in its notes.
+Two aims run through the whole history. The first is a DNS sinkhole that replaces Unbound plus Pi-hole, built on nginx-hdgl and the HDGL lattice. The second is traffic that reveals as little as possible: hidden from the ISP, from anyone listening on the wire, and from any third party, with no third-party code in the way (no OpenSSL, no SOCKS, no VPN product; libc and libm only, and a build target that checks it). The work ran for about a week, in four movements. Dates and facts come from the version ledger; where it states a limit, the limit is repeated here.
 
-1. **A plain sinkhole (Dec 9 to 10: the numbered zips, `living-v0`).** A DNS sinkhole with DHCP, a web dashboard, clustering of several nodes, recursive resolving and DNSSEC. The 14 numbered zips are this stretch: each adds one piece (the HDGL forwarder, a settings file, DHCPv6, DNSSEC, the Proxmox install script). It ends with `living-v0`, the last build before the lattice.
-2. **The living lattice (Dec 10 to 12: `living-v1` to `living-v22`).** Nodes start sharing one genome, and the tunnel between them becomes the thing being explored: authenticated frames, compression of bulk text, UDP transports, a "wave" pipe for browsing. This is a flurry of experiments, most of them one idea each (`living-v5` is a prototype kept for history). It ends when the line is replaced by a clean rewrite; `living-v23` is a small repair of the last one.
-3. **The clean rewrite and the substrate (Dec 12 to 14: `redo-v1` to `redo-v25`).** `redo-v1` restarts on the simplest tunnel codec that worked (1.06x on the wire). The next versions chase a cheaper and stranger wire: a reference of the math (`redo-v5`, `redo-v6`), counterless frames, the DNA that remembers repeating traffic, the hybrid pipe, a proof that nothing third party is linked (`redo-v14`), the axioms checked as tests, zero treated as a state. Not every branch pays: `redo-v3` is marked research only, because its stealth carrier read 8% to 52% of its data wrong.
-4. **Making it a product (Dec 14 to 16: `redo-v26` to `redo-v41`, then `v0.05` and `v0.06`).** Tests and benchmarks for everything, a sanitized public build, an authenticated pipe, exits through the mesh tunnel, sealed links, a colour wheel of presets with drag-and-blend, a safety net that rolls back a bad setting, presets offered only when they work, Tor-style circuits through mesh peers, and finally IPv6 across the stack (`v0.06`). From here on each version is about being usable on a real network rather than trying an idea.
+### 1. Before the lattice (Dec 9 to 10): a complete sinkhole, its own milestone
 
-The pattern: a burst of ideas, each tried in its own zip, then a clean-up that keeps what worked. The numbers in the first two movements are experiments; from `redo-v26` on there is a test suite that runs over the whole tree (`tools/zh_test_all.sh`).
+The first zips, `zchg-sinkhole (1)` to `(14)` and the library zips after them, are a working DNS sinkhole before any lattice or stealth work. In about a day it grew from 57 files to a tree of 93 C sources and headers: a blocking DNS server with its own recursive resolver from the root servers, DNSSEC validation with tests of the cryptography and a refreshed trust anchor, DoH and DoT, DHCPv4 and DHCPv6, a web dashboard, settings kept in a file and editable live, and HDGL forwarding of queries to another node. It was already a cluster: nodes replicate DHCP leases and sync every 30 seconds, and there was an authenticated tunnel between members. Install scripts, including one that creates a Proxmox LXC container, came with it. The notes record bugs found from live field reports (in the root-hints resolver and in the DNSSEC trust anchor) and fixed with real tests, which is why this stretch counts as a milestone: everything after builds on it. It ends with the build that `living-v0` freezes.
+
+### 2. The living lattice (Dec 10 to 12): hiding the traffic between nodes
+
+The nodes start sharing one genome, and the question becomes what the link between them looks like on the wire. In order: authenticated frames (`living-v2`), compression of bulk text and JSON between nodes (`v3`), a general tunnel that works behind NAT (`v4`), UDP transports for bulk transfer (`v7` to `v10`), a browser pipe (`v11`), and a wave pipe for browsing, ending with private browsing where the keyed lattice is the pipe's encryption (`v22`). Most zips are one experiment each, and some are kept only for history (`living-v5` is a prototype). The line stops when it is replaced by a rewrite; `living-v23` is a small repair of the last version.
+
+### 3. The clean rewrite and the substrate (Dec 12 to 14): a wire with nothing to fingerprint
+
+`redo-v1` restarts on the simplest tunnel codec that worked (1.06 times the data on the wire), and `redo-v2` drops OpenSSL's HMAC for the lattice's own keyed mix. Then the work goes after hiding the traffic itself. `redo-v3` and `redo-v4` try stealth carriers: v3 is marked research only (its atoms read 8% to 52% wrong), v4 works but is, in the ledger's words, a hiding channel, not a fast one (about one bit a frame). `redo-v10` removes the counter, length, tag and ack from the tunnel frame, so lost steps are measured instead of numbered. `redo-v11` to `redo-v13` add the DNA, which remembers repeating traffic with no library kept, and the hybrid pipe. `redo-v14` proves the tree is first-party only. Then come the axioms as tests, zero treated as a state, and frames that decode in any order (`redo-v16` to `redo-v23`). `redo-v15` is where the one-click presets begin, including HA / Mesh and Tor.
+
+### 4. Making it usable on a real network (Dec 14 to 16): hiding, exits and recovery
+
+From `redo-v26` there is a test suite over the whole tree and a sanitized public build. The privacy work becomes concrete: an authenticated, encrypted pipe built from the tree's own mix (`v27`); an exit through the mesh tunnel, so a LAN's TCP connections leave from another node and only to addresses the sinkhole answered for (`v30`); peers admitted by a digest they converge on instead of an address, plus cover frames at one size (`v31`); sealed links with no HTTP on the wire between nodes, checked by a test that sniffs the wire (`v32`); and a Tor-style onion path of mesh peers, in C, for the node's own DoT and DoH lookups (`v40`). Its limits are in the ledger: not the Tor network, no forward secrecy, no end-to-end integrity inside the circuit, no padding or cover traffic in the circuit. The design intent of the exit is that the home ISP sees tunnel traffic to your own node, not the destinations; that was tested between your own nodes, not against a real observer. The high-availability side grows with it: the HA / Mesh preset, a colour wheel of presets you can drag and blend, a safety net that rolls a bad setting back to the last good one (`v38`), presets offered only when they work on the node (`v39`), and the numbered releases `0.05` and `0.06` (IPv6 across the stack, with a gateway script that keeps all of a LAN's traffic inside the node).
+
+The pattern: a burst of ideas, each tried in its own zip, then a clean-up that keeps what worked. The first three movements are mostly experiments; from `redo-v26` on there is a test suite that runs over the whole tree (`tools/zh_test_all.sh`).
 
 
 ## Public builds (sanitized, ready to deploy)
@@ -159,12 +170,12 @@ Note on redo-v41: the zip was cut before the release was relabelled 0.05, so its
 
 ## Patch files
 
-Plain `git diff` patches against the tree of the redo line at that point (apply with `git apply` or `patch -p1` from the tree root). They are two alternative changes to the same tree.
+Two alternative changes, both written on the morning of Dec 15 (05:33 and 05:43), against the tree of **redo-v30**: they apply to redo-v30 with `git apply` or `patch -p1` from the tree root, and to no other version. In the history they sit between redo-v30 (the exit through the mesh tunnel) and redo-v31 (peers admitted by a converged digest). Both answer the same question: a frame carries its sender's address, so what should identify a node without giving it away? Each was kept as its own branch for comparison.
 
-| File | What it is |
-|---|---|
-| variant-A-rotating-identity.patch | Variant A, rotating identity: adds `src/zh_ident.c` (with `ZH_IDENT=1` the source field of each frame is a coordinate that changes every minute, not the node address) and the changes that use it. |
-| variant-B-convergence.patch | Variant B, convergence: adds `src/zh_converge.c` (with `ZH_CONVERGE=1` peers are admitted by a digest they converge on, not by an address) and the changes that use it. |
+| File | Applies to | What it is and what became of it |
+|---|---|---|
+| patches/variant-A-rotating-identity.patch | redo-v30 | Variant A, rotating identity: adds `src/zh_ident.c`. With `ZH_IDENT=1` the source field of each frame is a coordinate that changes every minute, derived from the cluster secret; only a node holding the secret can tell which peer a frame is from, and nobody else can link two frames or tie them to an address. **Never merged:** nothing in redo-v31 to redo-v41 contains it. |
+| patches/variant-B-convergence.patch | redo-v30 | Variant B, convergence: adds `src/zh_converge.c`, ported from HDGL-fabric. With `ZH_CONVERGE=1` peers are admitted by a digest the nodes converge on, not by an address. **This is the one that went forward:** redo-v31 is this variant finished (adding cover frames, a source-NAT test and documentation), and its Makefile matches this patch's. |
 
 ## Checking a download
 

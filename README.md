@@ -1,5 +1,22 @@
 # ZCHG Sinkhole: experimental versions
 
+<p align="center"><img src="docs/stealth-lanes.svg" alt="Animation: one packet crosses six gates; at each gate part of what a watcher could read is removed or turned to noise, until only identical noise squares remain" width="100%"></p>
+
+*One packet's view of the optional privacy layers, left to right. Each gate removes something a watcher on the wire could read, until only identical noise squares are left. The layers are separate options, **all off by default**, and not one fixed pipeline. The animation illustrates what each layer hides; it is not a capture of real traffic.*
+
+| Gate | What it hides | Setting | Since |
+|---|---|---|---|
+| 1. Exit via the mesh | The LAN's TCP leaves from another node, so the home ISP sees one connection to your node. | `ZH_TUNNEL_TRANSPARENT` on the gateway, `ZH_TUNNEL_EXIT` on the exit node | redo-v30 |
+| 2. Counterless frames | No counter, length or acknowledgement in a step: both ends step the same ring. | The hybrid pipe, `ZH_PIPE=1` (UDP; HTTP when there is no session) | redo-v10 (codec), redo-v29 (as a transport) |
+| 3. Keyed mix | Payload and the 12-byte tag are keyed noise. Plain tunnel frames over HTTP are signed, not encrypted. | `ZH_PIPE=1` or `ZH_SEAL=1` | redo-v27 |
+| 4. Sealed link | No HTTP request line or header between nodes: a random hello, then a keystream. | `ZH_SEAL=1`, `ZH_SEAL_PORT` | redo-v32 |
+| 5. Cover frames | A frame every 250 ms, all 1,024 bytes, the rest keyed noise; peers are admitted by a digest, not an address. | `ZH_CONCEAL=1` with `ZH_CONVERGE=1` | redo-v31 |
+| 6. Onion shells | The node's own DoT and DoH lookups pass through mesh peers, one layer peeled per hop (the Tor preset uses 2 hops; up to 6 are allowed). | `ZH_ONION=1`, `ZH_ONION_HOPS` | redo-v33, redo-v40 |
+
+What it does not hide: size, timing and the peer's address on a sealed link. The keyed mix has not been analysed as a cipher, and the onion path has no forward secrecy and no cover traffic. None of it has been tested against a real observer. A fuller animation is in [docs/stealth-lanes.html](docs/stealth-lanes.html) (download it and open it in a browser).
+
+- **Each layer by zip:** a gate exists only in the zips from its "Since" version on; the table below says which zip is which. The wave carrier (redo-v3 and v4) is a side experiment and is not drawn.
+
 Every earlier build of the ZCHG Sinkhole (a DNS sinkhole with DHCP, clustering and the HDGL mesh tunnel), each kept in its own zip, plus two patch files. The current release is not here: it is on the `v0.06` branch of this repository (and `v0.05`).
 
 **These are experimental and historical.** Most are research steps: they were built to try one idea and are kept for the record, not for use. For a node you want to run, use the `v0.06` branch.

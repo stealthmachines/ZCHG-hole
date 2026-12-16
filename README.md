@@ -107,6 +107,8 @@ One page, served from the daemon itself, at `https://<node>:8443/admin` (self-si
 
 **Signing in.** Paste the admin token and press the button. The installer prints it; it is also the file `admin.token` in the data directory (`/var/lib/zchg-hole/admin.token`). The token is kept only for the browser session ("Sign out" forgets it). After too many wrong tries the node answers "too many attempts".
 
+**Lost your token?** Nothing is lost: the node keeps it in a file. On the machine that runs the node, read it with `sudo cat /var/lib/zchg-hole/admin.token`. If the node runs in a Proxmox container, run this on the Proxmox host instead: `pct exec <container-id> -- cat /var/lib/zchg-hole/admin.token`. Then open `https://<node-address>:8443/` (the certificate is self-signed, so the browser warns once) and paste it. To choose your own token, set `ZH_ADMIN_TOKEN=` (at least 20 characters) in `/etc/zchg-hole.env` and restart with `systemctl restart zchg-hole`; the restart interrupts DNS for a moment. The data directory is whatever `ZH_DATA_DIR` says, so if you changed it, look for `admin.token` there.
+
 **Header (always visible).** The zCHG.org logo (links to zchg.org); the daemon version (`v0.05`); a blocking indicator ("blocking ON" or "blocking OFF"); and three buttons: **Pause 5 min** turns blocking off for five minutes and then back on by itself; **Toggle** turns blocking on or off until you press it again; **Sign out**.
 
 **Left menu.** The seven tabs below, then links to zchg.org, the project forum, GitHub, the release notes and the tests and benchmarks.

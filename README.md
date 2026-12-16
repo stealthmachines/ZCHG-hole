@@ -1,49 +1,12 @@
-# ZCHG Sinkhole — a proprietary sinkhole built on ZCHG v0.6 
-(ZCHG v0.6 = https://github.com/ZCHGorg/NGINX-HDGL)
+<a href="https://zchg.org"><picture><source media="(prefers-color-scheme: dark)" srcset="web/zchg-logo-dark.png"><img alt="zCHG.org" src="web/zchg-logo-light.png" height="72"></picture></a>
 
-A DNS sinkhole / ad-blocking resolver written in pure C that runs **inside** the
-ZCHG v0.6 daemon (same select loop, same HTTP front door, same HMAC frames).
-One binary, ~11 MB RSS with an 80k-domain list loaded, no PHP, no SQLite, no dnsmasq.
+# ZCHG Sinkhole v0.05
 
-[Last year, I developed a couple of stacks of privacy tools which were powerful](https://forum.zchg.org/t/lxc-secure-dns-stack-for-cloudflare-using-unbound-pihole-tor-repressed-avahi/626), and popular, [and maybe even relatively private](https://forum.zchg.org/t/lxc-tor-pihole-unbound-dnssec-anonymous-recursive-secure-dns/621), but also - it was a stack.  Rather too complicated.  
+[zchg.org](https://zchg.org) · [Project forum thread](https://zchg.org/t/1271) · [GitHub](https://github.com/stealthmachines/ZCHG-hole/) · [Release notes](README-HOLE.md) · [Tests and benchmarks](RESULTS.md)
 
-So, I did what anyone would do, I consolidated all of those stack's purposes (**Unbound, Avahi, Pihole, Tor, DHCP, DoH, DoT, DNSSEC, IPV6, NGINX, Tor being also our very own Analog-over-Digital HDGL, etc.) in one solution**, I flavored it all in C to make sure it was also lightning fast, and then I made it so you can monitor & modify it all from a simple browser-based dashboard.  Voila!  Enjoy.
+A DNS sinkhole, DHCP server, and cluster, built as one C binary (the only outside library is OpenSSL, used for TLS and DNSSEC; the pipe, the onion circuits, the sealed links and the tunnel use none).
 
-# 1) Place both the .zip and the .sh enclosed in this zip into your working directory.  [You can use Filezilla](https://filezilla-project.org/), which is nice for transferring files to Proxmox with ease.
-
-
-# 2) Run this command:
-```
-IP=192.168.0.77/24 ./proxmox-create-lxc.sh zchg-sinkhole.zip
-```
-
-# 3) If successful, your installer will provide you with the rest of the instructions, which should look like this:
-<img width="1023" height="323" alt="image" src="https://github.com/user-attachments/assets/3d700cfa-a6e6-4274-9c9f-6bdeb0f287e3" />
-
-
-```
-ZCHG Sinkhole installed.
-   Dashboard : https://192.168.0.77:8443/admin   (self-signed certificate)
-   Token     : <COPY AND PASTE THIS INTO BROWSER>
-   Cert SHA-256: A REALLY LONG SHA-256 FINGERPRINT
-   DNS       : 192.168.0.77:53   -> point your router's DHCP DNS (or clients) here
-   Config    : /etc/zchg-hole.env    Logs: journalctl -u zchg-hole
-
-Container 100 ready at 192.168.0.77.
-Next: set your router's DHCP DNS (or client DNS) to 192.168.0.77.
-Token:  pct exec 100 -- cat /var/lib/zchg-hole/admin.token
-```
-
-# 4) From here, your Dashboard should be ready in e.g. Mozilla Firefox or Internet Explorer, which of this writing looks like this:
-<img width="1823" height="1024" alt="image" src="https://github.com/user-attachments/assets/6e2c44cd-c50c-4643-8d1e-2c068dd1ab6d" />
-<img width="1915" height="979" alt="image" src="https://github.com/user-attachments/assets/2ceaec01-749a-46a2-bbcd-9c4cab758a4d" />
-
-
-# ZCHG Sinkhole v0.3
-
-[zchg.org](https://zchg.org) · [Project forum thread](https://zchg.org/t/1271) · [GitHub](https://github.com/stealthmachines/ZCHG-hole/) · [Release notes](README-HOLE.md)
-
-A DNS sinkhole, DHCP server, and cluster, built as one dependency-free C binary.
+**This is version 0.05** (`ZH_VERSION` in `include/zchg_hole.h`, shown in the dashboard header; source tag `redo-v41`). The release notes are in [README-HOLE.md](README-HOLE.md), the ledger of every tag in [VERSIONS.md](VERSIONS.md).
 
 It replaces a Pi-hole + Unbound + Tor + Avahi stack — usually four containers and
 four config surfaces — with a single daemon, a single environment file, and a
@@ -81,45 +44,264 @@ One process, one config file, one port range to firewall.
 
 ## Quick start
 
-```bash
-make build
-cp deploy/zchg-hole.env.example /etc/zchg-hole.env
-# edit /etc/zchg-hole.env — at minimum set LN_LOCAL_NODE and LN_CLUSTER_SECRET
-sudo ./bin/zchg_daemon
-```
-
-Then point a client's DNS at this host and open `https://<host>:8443/admin` — the
-admin token is printed on first start and saved to
-`$ZH_DATA_DIR/admin.token`.
-
-### Proxmox (LXC)
-
-With `zchg-sinkhole.zip` on the Proxmox host:
+On a Linux machine (a container is fine), as root, from the unpacked folder:
 
 ```bash
-IP=192.168.1.2/24 GW=192.168.1.1 ./deploy/proxmox-create-lxc.sh zchg-sinkhole.zip
+sh install.sh
 ```
 
-This provisions a Debian 12 container (1 core, 256 MB, 2 GB disk), installs
-the daemon, and prints the dashboard URL and admin token. Add
-`DHCP_RANGE=192.168.1.100,192.168.1.200` to also hand out leases (turn the
-router's own DHCP off first).
+That is the whole install. It uses the prebuilt `bin/zchg_daemon` if it runs on your machine (otherwise it builds one: it needs `make`, a C
+compiler and the OpenSSL headers), installs one service, makes a random cluster secret, starts it, and prints the dashboard address, the admin token,
+the DNS address and one more line, like this:
 
-### Any existing Debian/Ubuntu host or container
-
-```bash
-unzip zchg-sinkhole.zip && sh deploy/install.sh
+```
+  Add another node: on that machine, in this same folder, run
+      sh install.sh join 192.168.1.2 <the secret>
 ```
 
-Either way, finish by pointing your router's DHCP (or each client) at this
-host for DNS.
+Run that line on each further machine. It ends by printing the last step: on the node you joined, run `sh install.sh peer <the new node's ip>` so that
+node knows the newcomer too (it restarts once). Then they are one cluster: lists, leases and settings sync, and each node keeps answering if another goes
+down. Then point your router's DHCP DNS (or any client) at a node's address.
 
-### Two or more nodes
+Other commands: `sh install.sh status`, `sh install.sh uninstall` (keeps your data), `sh install.sh peer <ip>`. Re-running `sh install.sh` upgrades the
+program and keeps your settings; the old program is kept as `/opt/zchg-hole/zchg_daemon.previous`.
 
-Give every node the same `LN_CLUSTER_SECRET` and start them. mDNS finds peers
-on the LAN automatically (`ZH_PEERS` is only needed if discovery is blocked by
-switch configuration); from there, lists and DHCP leases converge by
-themselves — see [Clustering](#clustering) below.
+By default the node resolves names itself from the root servers, so no resolver company sees your names. To forward instead:
+`UPSTREAMS="tls://1.1.1.1#cloudflare-dns.com" sh install.sh`. To also hand out addresses: `DHCP_RANGE=192.168.1.100,192.168.1.200 sh install.sh`
+(turn the router's own DHCP off first). On Ubuntu, `systemd-resolved` holds port 53: set `DNSStubListener=no` in `/etc/systemd/resolved.conf` first.
+
+Prefer to do it by hand: `make build`, copy `deploy/zchg-hole.env.example` to `/etc/zchg-hole.env`, set `LN_LOCAL_NODE` and `LN_CLUSTER_SECRET`, run
+`./bin/zchg_daemon`. On Proxmox, `deploy/proxmox-create-lxc.sh` makes a container and installs into it.
+
+### The dashboard: presets, blends and the safety net
+
+Open `https://<node>:8443/admin`, tab System. **Mode presets** are named bundles of settings (resolve yourself, DNSSEC, forward over TLS/HTTPS, mesh,
+the pipe codecs, sealed links, and more). Pick goals and the presets that serve them rise to the top; drag presets onto the blend dot to combine them,
+draw the "spider web" of what you want and let the node propose the blends, or press "New palette" for new ones. Every blend is checked by the node's
+foresight rules and **mended so it cannot be a dud**; the dashboard lists what it adjusted. Switch on **Experimental mode** to see and apply the
+combinations that will not work. See [PRESETS.md](PRESETS.md).
+
+**Safety net.** After any setting is changed the node asks itself for a first-party name (`zchg.org`) about 30 seconds later. If it cannot answer, it puts
+the last known good configuration back and restarts itself; a configuration that keeps crashing is put back after a few starts. This is per node and a
+change is never pushed to the others, so one bad change cannot take the whole network down. The dashboard shows the last known good configuration and
+has a "Restore last known good now" button. `ZH_RECOVER=0` turns it off; `ZH_RECOVER_NAME` and `ZH_RECOVER_SECS` change the name and the wait.
+
+## Using the dashboard
+
+One page, served from the daemon itself, at `https://<node>:8443/admin` (self-signed certificate unless you bring your own; plain HTTP on `LN_HTTP_PORT` is loopback-only unless opened up). It has a sign-in screen, a header, a left menu and seven tabs. Everything it shows comes from the node's JSON API (`/api/...`); nothing is loaded from outside.
+
+**Signing in.** Paste the admin token and press the button. The installer prints it; it is also the file `admin.token` in the data directory (`/var/lib/zchg-hole/admin.token`). The token is kept only for the browser session ("Sign out" forgets it). After too many wrong tries the node answers "too many attempts".
+
+**Header (always visible).** The zCHG.org logo (links to zchg.org); the daemon version (`v0.05`); a blocking indicator ("blocking ON" or "blocking OFF"); and three buttons: **Pause 5 min** turns blocking off for five minutes and then back on by itself; **Toggle** turns blocking on or off until you press it again; **Sign out**.
+
+**Left menu.** The seven tabs below, then links to zchg.org, the project forum, GitHub, the release notes and the tests and benchmarks.
+
+### Dashboard
+
+Eight counters: queries, blocked (with the percentage), cached, forwarded, failed, clients, gravity (how many domains the adlists hold; "reloading" while it updates) and regex rules. Under them: a 24-hour bar chart (red is the blocked part), a 30-day chart, three top-ten tables (permitted domains, blocked domains, clients) and the upstream table: address, protocol, whether the TLS identity was verified, smoothed round-trip time, answers and failures. Use it to see at a glance whether the node is answering and which upstream it prefers.
+
+### Queries
+
+The query log (up to the amount kept in memory; the last 24 hours are restored after a restart). Filters: **domain contains**, **client**, **group id**, and a status menu (all, blocked by gravity, blocked by denylist, blocked by CNAME, cached, forwarded, local, failed). Each row shows time, client, group, record type, domain, status and milliseconds, and a button: **Block** adds the domain to the deny list, **Allow** (on a blocked row) adds it to the allow list, both with the comment "from query log". With `ZH_PRIVACY` above 0 the log hides what it was told to hide (domain or client).
+
+### Lists
+
+- **Allow / deny:** exact, wildcard or regex entries (type the domain or the regex, an optional comment, and the groups it applies to: `all` or numbers like `0,1`). **Add** saves; **remove** deletes. These sync to the other nodes.
+- **Adlists:** URLs of hosts-style lists. **Add** subscribes, **Update now** downloads again, **Reload** re-reads the downloaded files, **remove** unsubscribes. The header line shows how many domains are loaded.
+- **Check a domain:** type a name and press **Check** to see whether it would be blocked, by which list, or why not.
+
+### Groups
+
+- **Groups:** a name, whether the group **blocks**, and whether it **uses the downloaded lists** (gravity). **Add group** creates it (up to eight; group 0 is the default), **delete** removes it.
+- **Clients to group:** an address or a network (for example `192.168.1.50`, `10.0.0.0/24`, `fd00::/64`) and a group; the longest matching prefix wins and a client that matches nothing uses group 0. **Assign** saves, **remove** deletes. Group definitions do not sync between nodes.
+
+### Local
+
+**Local DNS records:** a name and an address (A or AAAA), for names only your network should know. **Add** saves, **remove** deletes. The reverse (PTR) lookup is automatic. DHCP leases also appear here as names.
+
+### DHCP
+
+Two sections, DHCPv4 and DHCPv6. Each shows whether the server is on ("OFF" says which settings turn it on: `ZH_DHCP`, `ZH_DHCP_RANGE`, and for DHCPv6 also `ZH_DHCP6_RANGE`, `ZH_DHCP6_IFACE`), how this node's share of the pool was split between the cluster's members, and the current leases, each with its time left and a remove button. **Static reservation** (DHCPv4: MAC address, IP, hostname; DHCPv6: client DUID in hex, IAID, IP, hostname) pins an address to a client; **Reserve** saves, **remove** deletes. Reservations and leases replicate between nodes.
+
+### System
+
+From top to bottom:
+
+1. **Restart bar.** Settings marked "restart" in the table below are saved at once but take effect only after a restart; **Restart service now** asks the daemon to leave and the service manager starts it again (DNS is interrupted for a few seconds).
+2. **Mode presets.** The colour wheel; see "The wheel" below.
+3. **Upstream resolvers (tried fastest-first).** A builder instead of typed spec strings: the current list with **Remove**, and a form to **Add upstream**: pick the protocol (plain DNS over UDP, TCP, DNS-over-TLS, DNS-over-HTTPS, or "Forward to cluster peer (HDGL)") and type the address (`ip`, or `ip/path#name` for DoT and DoH, or the peer address for HDGL). With none configured, the node resolves from the root hints instead.
+4. **HDGL-carried DNS forwarding.** A switch to answer queries forwarded to this node by its peers, and a menu of cluster peers with **Add as upstream** to forward through one of them.
+5. **Settings by category** (Cluster, Network, Upstreams, Blocking, Cache, Admin, DHCP, DHCPv6, Pipe, Tunnel, System): every setting in "Every dashboard setting" below, each with its help text and its own **Save**. A secret shows "(unchanged - type to replace)" and is never sent back to the page. A setting that applies at once says "applied - active now, no restart needed"; one that needs a restart says "saved - restart required".
+6. **Cluster status.** The peers, how many syncs this node has pushed and applied, and **Push sync now**.
+7. **Cache.** Entries used and capacity, hits and misses, and **Flush cache**.
+8. **Safety net** (inside the presets section). Whether it is on, what name it probes, when the last known good configuration was saved, and **Restore last known good now**.
+
+### The wheel (System, "Mode presets")
+
+The wheel is a Venn diagram of the presets (dots), the wire and codec options and the daemon switches, in three circles: **resolves itself**, **mesh**, **encrypted or hidden**. A ringed dot means the choice relies on a third party.
+
+- **Pick goals** (High bandwidth, Analog-like (wave-shaped), Stealth / camouflage, Invisible to the ISP, Passes legacy audits, No third party, Cheap on repeats, Mesh and redundancy, Highly available). The presets that serve all of them rise to the top; if none does, the closest partial matches are listed.
+- **Hover** a dot for its details (what it sets, its wire cost, the third parties it needs); **click** a dot to pin it and press **Apply**. Options that are not setting bundles (the codecs and some switches) have no Apply; PRESETS.md lists their switches.
+- **Two restores.** **Restore defaults** puts only the preset-managed resolver and mode settings back (a light undo; it asks first because it also resets an upstream list you typed). **Restore to a basic sinkhole** also turns the pipe, seal and converge off and clears the peers and every tunnel role, so the node stops talking to its cluster. On a node with peers it counts as Experimental (below).
+- **Blends.** Drag a preset dot onto the diamond blend dot to stack presets (a later one wins where they overlap); drag the diamond into a circle to add what that circle means; edit any value below the wheel. **Apply blend** writes it. **Save blend** names it (kept in this browser) and **Load** and **Delete** manage saved blends. **New palette** proposes twelve new blends that are not duds; **Invent from my web** lets you drag the points of a spider web (0 to 3 per goal) and proposes the closest blends; **Judge all blends** has the node judge every stack of up to three presets in every order; **Show more** and **Load into blend** page through the results.
+- **Mending.** Every blend is checked by the node's foresight rules and mended so it cannot be a dud; the page lists what it changed.
+- **Experimental mode (the checkbox).** Off: only choices that work flawlessly on this node are offered, and anything that would not is hidden with a note saying why (for example "needs peers", or "would change the seal on a clustered node, which both ends must do together"). On: nothing is hidden or mended; duds are shown, marked, and can be applied. Use it for a lone test node, or to take a node out of its cluster.
+- **Safety net.** After any change the node asks itself for `zchg.org` about 30 seconds later and also checks that peers still answer. If it cannot, it puts the last known good configuration back and restarts itself; a configuration that keeps crashing is put back after three starts. It protects this node only and never pushes a change to others. A setting you clear that makes the daemon refuse to start (or stops DNS) is therefore put back; use **Restore to a basic sinkhole** first, then clear what is left.
+
+## Every dashboard setting
+
+The System tab lists every setting below, grouped as here, each with a **Save**. "Applies: at once" means the node uses the new value immediately; "restart" means it is saved at once and used after a restart (the dashboard says which). The same names go in `/etc/zchg-hole.env` as `NAME=value`, one per line; `deploy/zchg-hole.env.example` is a commented example. A secret is never shown again once saved. To clear a setting, save it empty; if clearing it stops the node from starting or answering, the safety net puts the old value back (see "Using the dashboard").
+
+#### Cluster
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `LN_LOCAL_NODE` | str | (empty) | restart | This node's own address in the cluster lattice (required). |
+| `LN_CLUSTER_SECRET` | str | (secret, never shown) | restart | Shared secret HMAC-authenticating every cluster frame (required, keep it out of logs). |
+| `LN_HTTP_PORT` | int | `8080` | restart | TCP port the cluster frame transport (gossip/sync/tunnel/HDGL-forward) listens on. |
+| `LN_BIND` | str | `0.0.0.0` | restart | Local address the cluster frame transport binds to. |
+| `LN_SIMULATION` | bool | `0` | restart | Base transport simulation mode - leave off outside development. |
+| `ZH_PEERS` | str | (empty) | restart | Comma-separated sibling node addresses for gossip, list sync, the tunnel, and HDGL DNS-forwarding. |
+| `ZH_PEER_PORT` | int | `8080` | restart | Port used to reach ZH_PEERS (defaults to LN_HTTP_PORT). |
+| `ZH_SYNC_INTERVAL` | int | `300` | at once | Seconds between automatic list-sync pushes to peers. |
+
+#### Network
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_HOSTNAME` | str | `zchg.hole` | at once | Hostname this resolver answers for itself. |
+| `ZH_DOMAIN` | str | `lan` | at once | Local domain used for DHCP client hostnames. |
+| `ZH_DNS_PORT` | int | `53` | restart | UDP/TCP port the DNS resolver listens on. |
+| `ZH_DNS_BIND` | str | `0.0.0.0` | restart | IPv4 address the resolver listens on ('off' or empty disables IPv4). |
+| `ZH_DNS_BIND6` | str | `::` | restart | IPv6 address the resolver listens on ('off' or empty disables IPv6). |
+| `ZH_OPEN` | bool | `0` | at once | Answer any client, not just RFC1918/ACL-allowed ones. Do not expose to the open internet. |
+| `ZH_ALLOW_NETS` | str | `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,::1/128,fc00::/7,fe80::/10` | at once | CIDRs allowed to query this resolver. |
+| `ZH_RATE_LIMIT` | int | `1000` | at once | Max queries per client per 60s (0 disables the limit). |
+| `ZH_PRIVACY` | int | `0` | at once | Query-log redaction: 0 full, 1 hide client IP, 2 hide domain, 3 no log at all. |
+| `ZH_QUERY_LOG` | bool | `1` | at once | Persist the query-log ring to disk so it survives a restart. |
+
+#### Upstreams
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_UPSTREAMS` | str | `1.1.1.1,9.9.9.9` | at once | Comma-separated upstream resolvers: plain IP (UDP), tcp://ip, tls://ip#name, https://ip/path#name, or hdgl://peer-ip to forward over the cluster carrier. |
+| `ZH_ITERATIVE` | bool | (empty) | at once | Force root-hints iterative resolution on (1) or off (0); unset auto-enables it only when ZH_UPSTREAMS is empty. |
+| `ZH_DNSSEC` | bool | `0` | at once | Validate DNSSEC locally for iterative queries whose client set the DO bit. |
+| `ZH_DNSSEC_TA` | str | (empty) | at once | Override DNSSEC root trust anchor (defaults to the built-in root KSK). |
+| `ZH_HDGL_UPSTREAM` | bool | `0` | at once | Answer inbound HDGL-forwarded DNS requests from cluster peers, resolving on their behalf. |
+
+#### Blocking
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_BLOCK_MODE` | str | `null` | at once | How blocked queries are answered: null, nxdomain, or ip. |
+| `ZH_BLOCK_IP` | str | `0.0.0.0` | at once | IPv4 returned for blocked A queries when ZH_BLOCK_MODE=ip. |
+| `ZH_BLOCK_IP6` | str | (empty) | at once | IPv6 returned for blocked AAAA queries when ZH_BLOCK_MODE=ip (optional). |
+| `ZH_GRAVITY_INTERVAL_H` | int | `168` | at once | Hours between automatic gravity (blocklist) updates. |
+| `ZH_GRAVITY_SCRIPT` | str | `./scripts/zchg-gravity` | at once | Script run to refresh gravity lists. |
+
+#### Cache
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_CACHE_SIZE` | int | `16384` | restart | Maximum cached answers - a fixed-size table allocated at startup. |
+| `ZH_CACHE_MIN_TTL` | int | `0` | at once | Floor applied to cached TTLs, in seconds. |
+| `ZH_CACHE_MAX_TTL` | int | `86400` | at once | Ceiling applied to cached TTLs, in seconds. |
+
+#### Admin
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_ADMIN_TOKEN` | str | (secret, never shown) | at once | Bearer token for this API/dashboard (auto-generated and saved on first run if unset). |
+| `ZH_ADMIN_TLS_PORT` | int | `8443` | restart | HTTPS port for the admin API/dashboard (0 disables it). |
+| `ZH_ADMIN_PLAIN` | str | `loopback` | at once | Plain-HTTP admin access: 0 off, 1 any client, loopback (default) loopback only. |
+| `ZH_TLS_CERT` | str | (empty) | restart | Admin TLS certificate path (self-signed cert auto-generated if unset). |
+| `ZH_TLS_KEY` | str | (empty) | restart | Admin TLS private key path. |
+| `ZH_TLS_CA_FILE` | str | (empty) | restart | CA bundle used to verify DoT/DoH upstream certificates (system trust store if unset). |
+
+#### DHCP
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_DHCP` | bool | `0` | restart | Enable the built-in DHCPv4 server. |
+| `ZH_DHCP_IFACE` | str | (empty) | restart | Interface the DHCP server binds/broadcasts on (optional). |
+| `ZH_DHCP_RANGE` | str | (empty) | restart | Lease pool, as first,last - e.g. 192.168.1.100,192.168.1.200 (required when ZH_DHCP=1). |
+| `ZH_DHCP_ROUTER` | str | `0.0.0.0` | restart | Default gateway handed to DHCP clients. |
+| `ZH_DHCP_NETMASK` | str | `255.255.255.0` | restart | Subnet mask handed to DHCP clients. |
+| `ZH_DHCP_DNS` | str | (empty) | restart | DNS server option handed to DHCP clients (defaults to this node). |
+| `ZH_DHCP_DOMAIN` | str | (empty) | restart | Domain search option handed to DHCP clients (defaults to ZH_DOMAIN). |
+| `ZH_DHCP_LEASE_H` | int | `24` | restart | Lease lifetime, in hours. |
+| `ZH_DHCP_PORT` | int | `67` | restart | DHCP server UDP port (change only for testing). |
+| `ZH_DHCP_CLIENT_PORT` | int | `68` | restart | DHCP client UDP port (change only for testing). |
+
+#### DHCPv6
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_DHCP6` | bool | `0` | restart | Enable the built-in DHCPv6 server. |
+| `ZH_DHCP6_IFACE` | str | (empty) | restart | Interface to bind and join the ff02::1:2 multicast group on (required when ZH_DHCP6=1). |
+| `ZH_DHCP6_RANGE` | str | (empty) | restart | Lease pool within one /64, as first,last - e.g. fd00::100,fd00::200 (required when ZH_DHCP6=1). |
+| `ZH_DHCP6_DNS` | str | (empty) | restart | DNS server option handed to DHCPv6 clients (defaults to this node's IPv6 address). |
+| `ZH_DHCP6_DOMAIN` | str | (empty) | restart | Domain search option handed to DHCPv6 clients (defaults to ZH_DOMAIN). |
+| `ZH_DHCP6_LEASE_H` | int | `24` | restart | Lease lifetime, in hours. |
+| `ZH_DHCP6_PORT` | int | `547` | restart | DHCPv6 server UDP port (change only for testing). |
+| `ZH_DHCP6_CLIENT_PORT` | int | `546` | restart | DHCPv6 client UDP port (change only for testing). |
+
+#### Pipe
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_PIPE` | bool | `0` | restart | Carry cluster frames (forwarded DNS, tunnel, sync, leases, gossip) to peers on the hybrid pipe (UDP, authenticated and encrypted with a key derived from the cluster secret). Peers with no pipe session keep using HTTP. |
+| `ZH_PIPE_CODEC` | str | `hybrid` | at once | The wire codec this node sends pipe frames with: hybrid (genome and dense steps, fewest bytes), plain (encrypted bytes, no coding), spiral8 (bytes as Spiral8 dense step frames) or wave (the aether wave link, bytes shaped as waves). The receiving end needs no setting. |
+| `ZH_PIPE_PORT` | int | `0` | restart | UDP port of the pipe on every node (0 = the cluster's peer port number). |
+| `ZH_PIPE_DIR` | str | (empty) | restart | Directory where the pipe keeps its learned genomes between restarts (empty = memory only). |
+| `ZH_PIPE_PEERS` | str | (empty) | restart | Addresses (comma separated) the pipe accepts sessions from but never starts one toward: a node behind NAT, as the public address you see it at. Its frames still need its own address in ZH_TUNNEL_NAT_PEERS. |
+| `ZH_PIPE_BIND` | str | (empty) | restart | Address the pipe's UDP socket binds to (empty = this node's own address). |
+
+#### Tunnel
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_TUNNEL` | bool | `0` | restart | Enable the TCP-over-cluster tunnel. |
+| `ZH_TUNNEL_LISTEN` | str | (empty) | restart | Local address:port the tunnel accepts connections on (the "home" side). |
+| `ZH_TUNNEL_TRANSPARENT` | bool | `0` | restart | Home node as the LAN's gateway: the firewall REDIRECTs every TCP connection to ZH_TUNNEL_LISTEN, its real destination is carried through the tunnel and dialed from the exit node, and only addresses this sinkhole answered for are opened. |
+| `ZH_CONVERGE` | bool | `0` | restart | Admit cluster peers by a converged state (a digest each node folds toward its peers, locked within Hamming 3), not by the address a frame comes from. |
+| `ZH_CONCEAL` | bool | `0` | restart | With ZH_CONVERGE: send the digest frame every ZH_CONCEAL_MS (250 ms) at one size (ZH_CONCEAL_BYTES, 1024) filled with keyed noise, so the link is never quiet on the wire. |
+| `ZH_ONION` | bool | `0` | restart | Run this node as an onion relay (layered keyed-mix circuits for your own mesh; not the Tor network). The relay key is derived from LN_CLUSTER_SECRET and this node's address unless you set ZH_ONION_KEY. |
+| `ZH_ONION_HOPS` | int | `0` | restart | Send this node's upstream DoT/DoH connections through a circuit of this many mesh peers (1 to 3; the last is the exit, the tunnel peer when there is one) instead of dialling the provider directly. Each peer must run the relay (ZH_ONION=1). If no circuit can be built the query fails; it never goes out directly. 0 = off. |
+| `ZH_ONION_PORT` | int | `9950` | restart | TCP port of the onion relay. |
+| `ZH_ONION_KEY` | str | (secret, never shown) | restart | Optional: this relay's own secret, 64 hex characters (zchg_daemon --onion-key makes one). Leave empty to use the key derived from the cluster secret; a typed key means clients that share only the cluster secret cannot build circuits through this node. |
+| `ZH_SEAL` | bool | `0` | restart | Seal the links between nodes: connections go to ZH_SEAL_PORT as a keyed stream with no HTTP on the wire (needs ZH_SEAL_PORT on both ends). |
+| `ZH_SEAL_PORT` | int | `0` | restart | TCP port a node listens on for sealed links from its peers (and dials on theirs). |
+| `ZH_TUNNEL_EXIT` | bool | `0` | restart | Exit node: dial only public addresses for tunnelled connections (never loopback, private or link-local). |
+| `ZH_TUNNEL_PEER` | str | (empty) | restart | Cluster peer IP the tunnel connects through (the "public host"). |
+| `ZH_TUNNEL_DEST` | str | (empty) | restart | Destination address:port the peer dials for each tunneled connection. |
+
+#### System
+
+| Setting | Type | Default | Applies | What it does |
+|---|---|---|---|---|
+| `ZH_DATA_DIR` | str | `/var/lib/zchg-hole` | restart | Directory for lists, leases, query log, and sync state. |
+| `ZH_WORKERS` | int | `64` | restart | Worker thread pool size for blocking upstream I/O (TCP/DoT/DoH/HDGL-forward). |
+| `ZH_RUN_USER` | str | (empty) | restart | Unprivileged user to drop to after binding privileged sockets (recommended when run as root). |
+
+#### Settings read from the environment only (not on the dashboard)
+
+These are read by the daemon but have no field on the System tab. Put them in `/etc/zchg-hole.env`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ZH_ENV_FILE` | `/etc/zchg-hole.env` | The file the dashboard writes settings to and the daemon reads. |
+| `ZH_RECOVER` | on | `0` turns the safety net off. |
+| `ZH_RECOVER_NAME` | `zchg.org` | The name the safety net asks this node for after a change. |
+| `ZH_RECOVER_SECS` | `30` | Seconds to wait after a change before checking (3 to 600). |
+| `ZH_ITER_DEBUG` | off | Log why a root-hints resolution failed. |
+| `ZH_TUNNEL_DEBUG` | `0` | Log each tunnel record (very verbose). |
+| `ZH_TUNNEL_PULL` | `0` | A node behind NAT polls its tunnel peer for frames instead of being dialled. |
+| `ZH_TUNNEL_NAT_PEERS` | (empty) | Comma-separated peers (at most 8) that sit behind NAT and poll this node. |
+| `ZH_CONCEAL_MS` | `250` | With `ZH_CONCEAL`: milliseconds between cover frames (20 or more). |
+| `ZH_CONCEAL_BYTES` | `1024` | With `ZH_CONCEAL`: the one frame size (64 to 60000). |
+
 
 ---
 
@@ -187,22 +369,28 @@ Quad9 can speak, since they don't know that secret.
 
 ---
 
+## The hybrid pipe (`aether/`; also an optional daemon transport, see README-HOLE.md)
+
+Alongside the daemon there is a second way to carry bytes between your own nodes: the hybrid pipe, built from nothing but libc and libm. A 4096-bit strand ring steps a few
+integer additions per symbol; a genome (a fixed-size table) learns the structure of the traffic and codes what it has seen as short runs; every UDP frame carries its own number and
+ring step, so **arrival order does not matter** and the sender resends only what is missing. The genome is saved to a checksummed file and both ends compare fingerprints at the start of
+a session, so it keeps learning between sessions and can never grow past its table (at most 64 MiB). Live, between three nodes, text-like traffic cost 0.25x to 0.75x of its size on the wire
+and got cheaper session by session; random data cost 1.027x; a megabyte of zeros cost 74 bytes. Every transfer arrived exactly. Every datagram is authenticated and every frame body encrypted under a per-session key from a shared secret (`PIPE_KEY`), using only the tree's own keyed mix; what that does and does not show is in [RESULTS.md](RESULTS.md). It is slower than the daemon's own tunnel and is not wired into
+the daemon yet. Numbers, method and what was not measured: [RESULTS.md](RESULTS.md). The algebra it is built on is in [tri-emergent/](tri-emergent/AXIOMS.md).
+
+```bash
+cd aether && make all && make pipe_test          # build and test the hybrid
+export PIPE_KEY=<the shared secret, the same on both ends>
+PIPE_GENOME=./peer.genome ./pipe_udp sink 0.0.0.0 9971 <sender-ip>     # receiving end, genome kept in a file
+PIPE_GENOME=./peer.genome ./pipe_udp send <receiver-ip> 9971 1048576 json-log blocklist
+```
+
 ## Configuration
 
 Everything is an environment variable; see
 [`deploy/zchg-hole.env.example`](deploy/zchg-hole.env.example) for the full,
 commented list, or the dashboard's System tab for the same list with a save
-button on every field. The System tab also has one-click **mode presets** —
-Recursive (root hints), Recursive + DNSSEC (hardened), Forwarding (DoH),
-Forwarding (DoT), HA / Mesh (cluster redundancy), and Restore defaults.
-Presets are exclusive: applying one first returns every preset-managed setting
-(`ZH_ITERATIVE`, `ZH_DNSSEC`, `ZH_HDGL_UPSTREAM`, and any `ZH_UPSTREAMS`,
-`ZH_SYNC_INTERVAL` or `ZH_DNSSEC_TA` value a preset put there) to its default,
-then applies its own, so two presets never mix. Values you typed by hand, such
-as your own upstream list, are kept; only Restore defaults resets those, and
-it asks first. Settings no preset manages (lists, groups, DHCP, peers, the
-admin token) are never touched. Nothing a preset touches is
-restart-required, so switching modes takes effect on the next query. The
+button on every field. The System tab also has one-click **mode presets**: Recursive (root hints), Recursive + DNSSEC (hardened), Forwarding (DoH), Forwarding (DoT), HA / Mesh, Standalone, Tor (DoT lookups through a two-hop circuit of your own mesh), Restore defaults and Restore to a basic sinkhole, then the transport presets (Pipe hybrid, plain, Spiral8 and wave, Sealed, Converge, Transport off). 16 in all; PRESETS.md lists each one. A DNS preset first returns the resolver and mode settings it manages (`ZH_ITERATIVE`, `ZH_DNSSEC`, `ZH_HDGL_UPSTREAM`, `ZH_ONION`, `ZH_ONION_HOPS`, and any `ZH_UPSTREAMS`, `ZH_SYNC_INTERVAL`, `ZH_CACHE_MIN_TTL`, `ZH_CACHE_MAX_TTL`, `ZH_PRIVACY` or `ZH_DNSSEC_TA` value a preset put there) to their defaults and then applies its own, so two DNS presets never mix. A transport preset sets only its own keys, so a codec preset never switches sealing off; Transport off and Restore to a basic sinkhole are the undo for those. Values you typed by hand, such as your own upstream list, are kept; only Restore defaults resets those, and it asks first. Settings no preset manages (lists, groups, DHCP, peers, the admin token) are never touched, except by Restore to a basic sinkhole, which clears the peers and the tunnel roles. A preset that needs a restart says so. The
 essentials:
 
 | Variable | Purpose |
@@ -243,6 +431,8 @@ make build        # compile the daemon → bin/zchg_daemon
 make debug         # build with debug symbols
 make bench         # compile the throughput/latency benchmark tool
 make test-hole     # run the sinkhole test suite (needs python3-dnspython, openssl)
+sh tools/zh_test_all.sh   # every test in the tree, including the hybrid (run as root for the resolver test)
+python3 tools/dns_bench.py bin/zchg_daemon   # DNS answers per second and latency on loopback
 make clean         # remove build artifacts
 ```
 
@@ -254,35 +444,165 @@ round-trip without binding to privileged ports twice; it's wired into the
 provided systemd unit as `ExecStartPre` so a broken config fails the service
 start instead of serving traffic half-configured.
 
-### Project layout
+### Every file
 
-```
-include/            protocol, DNS, DHCP, HDGL and cluster headers
-src/
-  zchg_main.c        entry point, configuration, signal handling
-  zchg_lattice.c      phi-spiral strand routing, peer EMA
-  zchg_frame.c        frame serialization, HMAC signing, frame pool
-  zchg_transport.c    peer connection pooling, async I/O
-  zchg_gossip.c       binary gossip protocol, cluster convergence
-  zchg_ch0.c          authenticated covert channel riding the frame header
-  zchg_fileswap.c      strand-addressed distributed file cache
-  zh_core.c, zh_worker.c   sinkhole daemon loop, worker threads
-  zh_dns.c, zh_iter.c, zh_dnssec.c   DNS answering, iterative resolution, DNSSEC
-  zh_dhcp.c           DHCPv4 server, cluster-aware range split, replicated leases
-  zh_dhcp6.c          DHCPv6 server (mirrors zh_dhcp.c 1:1), same replication
-  zh_cluster.c        shared cluster pool-split helper used by both DHCP servers
-  zh_mdns.c           peer discovery
-  zh_tunnel.c         Phase 6 authenticated TCP tunnel
-  zh_hdglfwd.c        HDGL-carried DNS forwarding between cluster nodes
-  zh_config.c         settings registry: every env var, env-file read/write, live-apply
-  zh_lists.c, zh_sync.c   blocklists/groups, cluster list sync
-  zh_api.c, zh_web.c   admin JSON API, embedded dashboard
-  zh_tls.c            HTTPS for the admin surface
-  zh_selftest.c       --selftest implementation
-web/dashboard.html    dashboard source (embedded into zh_web.c at build time)
-deploy/               systemd unit, install script, Proxmox LXC script, env example
-scripts/               optional helpers (force-DNS firewall rule, gravity updater)
-```
+All 152 files of the source tree, by folder (the public release holds 151: it leaves out `tools/public-private-strings.txt`). "Engine" files are the ZCHG core (the v0.6 pure-C lattice, frames and transport the sinkhole sits on); "sinkhole" files are `zh_*`. The daemon's own version, `ZH_VERSION` in `include/zchg_hole.h`, is **0.05**; the "v0.6" in some engine file headers and in the Makefile is the engine's own version and is left as it was.
+
+**Top level**
+
+| File | What it is |
+|---|---|
+| `README.md` | This file: what the program is, how to install and use it, every file, every dashboard tab and setting. |
+| `README-HOLE.md` | Release notes of the sinkhole, version by version (0.3, 0.4.0, 0.05), with what was verified live and what was not. |
+| `VERSIONS.md` | The ledger of every tagged version (living-v0 to redo-v41): what each added, its wire costs, and how the tags map to release versions. |
+| `PRESETS.md` | Every preset, wire option and daemon switch on the dashboard's colour wheel, with its version, use and verdict. |
+| `RESULTS.md` | Test and benchmark results with the commands that reproduce them. |
+| `BENCHMARK.md` | A batch benchmark of every tagged version of the codecs, run on one machine. |
+| `WINNERS.md` | The seven best codecs by effective bandwidth, and the hybrid that came out of them. |
+| `Makefile` | Builds the daemon (`make build`), the benchmark tool (`make bench`) and the tests (`make test-hole`, `make test_presets`, `make test_onion`, `make test_iter`, `make test_dnssec`, `make test_hdgl_living`). The first-party check, `make nothirdparty`, is in `aether/Makefile`. |
+| `install.sh` | The one-command installer: install, `join`, `peer`, `status`, `uninstall`. Uses the prebuilt `bin/zchg_daemon` if it runs here, else builds. |
+| `LICENSE` | The license. |
+| `COPYRIGHT.html` | The copyright and licensing notice, a link to the legal notice at zchg.org (kept from the earlier releases of this repository). |
+| `.gitignore` | Keeps build output (`bin/`, `obj/`, `*.o`) and old builds (`dist/`) out of the tree. |
+
+**`include/`: headers**
+
+| File | What it is |
+|---|---|
+| `zchg_hole.h` | The sinkhole's single header: every `zh_*` structure and function, `ZH_VERSION`, and the list of what replaces pihole-FTL, Unbound, Avahi and gravity-sync. |
+| `zh_config.h` | The settings registry's interface (the schema behind the dashboard's settings and the env file). |
+| `zh_dnssec.h` | DNSSEC validation: DS to DNSKEY to RRSIG chain of trust, NSEC and NSEC3 denial, on OpenSSL primitives. |
+| `zh_iter.h` | The iterative resolver: root hints to TLD to authoritative, with 0x20 case randomization and transaction-id checks on every hop. |
+| `zh_onion.h` | Onion circuits over the mesh: hop description and the relay and circuit calls. |
+| `zchg_core.h` | Engine: core structures and constants (frames, peers, strands). |
+| `zchg_lattice.h` | Engine: the phi-spiral geometry, strand routing and peer latency smoothing. |
+| `zchg_transport.h` | Engine: the async transport layer (connection pooling, the HTTP front door). |
+| `zchg_ch0.h` | The cluster-peer gossip carrier that rides in a frame header's reserved field. |
+| `hdgl_atoms.h` | Library-first symbol encoding for the home to public-host channel (the atom carrier). |
+| `hdgl_delta.h` | Shared-state predictive residual encoder. |
+| `hdgl_dict_ring.h` | The causal, self-building dictionary ring both ends keep for the residual layer. |
+| `hdgl_living.h` | The living lattice (analog-over-digital design, kept as the project's reference line). |
+| `hdgl_phimix.h` | The keyed mix of the zchg:// and hdgl:// carrier, built on the substrate alone. |
+| `hdgl_residual.h` | The predictive residual layer inside the Tafel wire. |
+| `hdgl_step.h` | Bytes as STEP words on the seven-rung ladder. |
+| `hdgl_substrate.h` | The HDGL substrate: one register, one axiom (x^2 = x + 1), the operators everything else is built from. |
+| `hdgl_tafel.h` | The Tafel core: the grand state and the Phase 6 and Phase 7 wire rules. |
+| `hdgl_tunnel.h` | The composed home to public-host transport session. |
+| `hdgl_wavecar.h` | The white-noise stealth carrier on Tafel frames, modulated by waves. |
+| `hdgl_wire.h` | The Tafel wire discipline for hdgl:// streams (256-byte frames). |
+
+**`src/`: the sinkhole (`zh_*`)**
+
+| File | What it is |
+|---|---|
+| `zh_core.c` | Lifecycle: reads the environment, starts and ticks every part, runs the gravity updater, drops privileges after binding ports. |
+| `zh_worker.c` | A small thread pool for blocking work (upstream lookups, TLS). |
+| `zh_util.c` | Small shared helpers (strings, addresses, hashes). |
+| `zh_dns.c` | The resolver: UDP and TCP, IPv4 and IPv6, ACL, rate limit, cache, local and DHCP names, blocking, forwarding (UDP, DoT, DoH, hdgl://). |
+| `zh_iter.c` | Iterative resolution from the root hints. |
+| `zh_dnssec.c` | DNSSEC validation. |
+| `zh_tls.c` | Everything that needs OpenSSL: DoT and DoH upstreams (also through onion circuits), the admin HTTPS listener. |
+| `zh_lists.c` | The blocklist engine: gravity, wildcard, regex, allow and deny, groups and clients. |
+| `zh_sync.c` | Replicates custom lists and DHCP leases between nodes (last writer wins, tombstone deletes). |
+| `zh_stats.c` | Counters, 24-hour history, the query log and the top-N tables, with privacy levels. |
+| `zh_dhcp.c` | The DHCPv4 server. |
+| `zh_dhcp6.c` | The DHCPv6 server (address leases, no prefix delegation). |
+| `zh_cluster.c` | Splits a DHCP pool between healthy cluster members (shared by both DHCP servers). |
+| `zh_mdns.c` | mDNS discovery of peers. |
+| `zh_hdglfwd.c` | DNS forwarded between cluster nodes as authenticated frames (`hdgl://peer`). |
+| `zh_tunnel.c` | The TCP tunnel between cluster nodes in coded 256-byte frames, with the transparent gateway and exit roles. |
+| `zh_converge.c` | Admits peers by a converged digest instead of an address, with cover frames. |
+| `zh_seal.c` | Sealed node links: a keyed stream, no HTTP on the wire. |
+| `zh_pipe.c` | The hybrid pipe (`aether/pipe_lib.c`) as an optional node-to-node transport. |
+| `zh_onion.c` | The onion engine: layered keyed-mix circuits, client and relay (no OpenSSL, not the Tor network). |
+| `zh_onion_node.c` | The daemon side of the onion engine: the relay, derived keys, circuit dialling for upstream connections. |
+| `zh_config.c` | The settings registry: every setting, its default and help, reading and writing the env file, applying at once where safe. |
+| `zh_presets.c` | Every preset in one table, the foresight rules, availability on this node, blends, and the batch self-test. |
+| `zh_recover.c` | The safety net: a changed configuration must prove itself or the last good one is put back. |
+| `zh_selftest.c` | `--selftest`: catches a bad config, port conflict or bad cluster secret before the service is relied on. |
+| `zh_api.c` | The admin JSON API and the `/admin` page. |
+| `zh_web.c` | Generated by `tools/embed.sh` from `web/dashboard.html`: the dashboard as a C byte array. Do not edit. |
+
+**`src/`: the engine and the codecs**
+
+| File | What it is |
+|---|---|
+| `zchg_main.c` | Entry point: parses the options (`--selftest`, `--onion-key`, and the preset tools `--presets-test`, `--presets-json`, `--presets-gamut`, `--presets-invent`, `--presets-space`), sets up the transport and the sinkhole. |
+| `zchg_http.c` | The native HTTP front door (replaces NGINX) that carries the admin pages and cluster frames. |
+| `zchg_transport.c` | Peer transport: pooled connections, framed requests. |
+| `zchg_frame.c` | The 52-byte frame header, serialization, HMAC signing. |
+| `zchg_gossip.c` | Binary gossip for cluster convergence. |
+| `zchg_lattice.c` | Phi-spiral geometry and peer latency smoothing. |
+| `zchg_fileswap.c` | Strand-addressed distributed file cache. |
+| `zchg_ch0.c` | The gossip carrier in the frame header. |
+| `zchg_bench.c` | The transport benchmark tool (`make bench`). |
+| `hdgl_atoms.c`, `hdgl_delta.c`, `hdgl_dict_ring.c`, `hdgl_living.c`, `hdgl_phimix.c`, `hdgl_residual.c`, `hdgl_step.c`, `hdgl_substrate.c`, `hdgl_tunnel.c`, `hdgl_wavecar.c`, `hdgl_wire.c` | The implementations of the `hdgl_*.h` headers above. |
+
+**`aether/`: the hybrid pipe (libc and libm only)**
+
+| File | What it is |
+|---|---|
+| `ae4.h`, `ae4.c` | The 4096-bit strand state and the keyed mix built on it (used for all keys and tags). |
+| `aether.h`, `aether.c` | The strand algebra: FIRE and WATER steps, the Fibonacci ring, the wave link. |
+| `axioms.h`, `axioms.c` | The Tri-Emergent axioms as an exact-integer module in Z[i, phi]. |
+| `total.h` | Reduction, division and inversion that are total: zero is a state, never a trap. |
+| `z8.h`, `z8.c` | The counterless tunnel (no counter, header or tag). |
+| `dna.h`, `dna.c` | The genome: a fixed-size table that learns the traffic's structure. |
+| `pipe_auth.h` | Pipe authentication from the keyed mix: session key and 12-byte tags. |
+| `pipe_lib.h`, `pipe_lib.c` | The pipe as a library: many peers, long-lived two-way sessions, whole messages in order. |
+| `pipe_udp.c` | The pipe over real UDP as a command-line sender and sink. |
+| `pipe_attack.c` | An attacker without the key, for testing that the sink survives. |
+| `Makefile` | Builds and runs all the aether tests. |
+| `ae4_test.c`, `aether_test.c`, `auth_test.c`, `axioms_test.c`, `conf_test.c`, `dna_test.c`, `dna_persist_test.c`, `hybrid_test.c`, `origin_test.c`, `z8_test.c`, `pipe_lib_test.c` | Tests: the mix, the algebra, tags, each axiom, what a listener without the key reads, the genome's cost and its persistence, the hybrid end to end, the origin, the z8 tunnel, and the pipe library over loopback with loss. |
+| `pipe_test.sh`, `pipe_attack_test.sh` | Loopback pipe tests: loss, reordering and duplicates; an attacker against a running sink. |
+
+**`tests/`**
+
+| File | What it checks |
+|---|---|
+| `test_hole.py` | End to end: mock upstream and daemon, blocking and answers. |
+| `test_v2.py` | Regex, groups, DoT upstream, HTTPS admin, DHCP, restart persistence, AAAA local, async TCP, the version string. |
+| `test_sync.py` | Two-node list sync. |
+| `test_dhcp_repl.py`, `test_dhcp6.py` | DHCPv4 lease replication between nodes; DHCPv6 exchange and replication. |
+| `test_doh.py` | The DoH forwarding preset against a local mock. |
+| `test_cache_live_apply.py` | Switching resolution mode flushes the cache. |
+| `test_tunnel.py`, `test_exit.py` | The coded TCP tunnel; the exit through the mesh (in its own network namespace). |
+| `test_pipe.py`, `test_pipe_dns.py` | List sync and forwarded DNS over the pipe, with HTTP fallback. |
+| `test_iter.c`, `test_dnssec.c`, `test_hdgl_living.c`, `test_onion.c` | Iterative resolution against a fake referral chain; DNSSEC cryptography; the Tafel and living-lattice core; the onion engine on loopback. |
+| `test_presets.js` | The dashboard's preset logic (run with node). |
+| `test_recover.sh` | The safety net: a bad change is put back, a crash loop is put back, manual restore. |
+| `fuzz_dns.py` | Malformed DNS packets at a running daemon; it must survive. |
+
+**`tools/`**
+
+| File | What it does |
+|---|---|
+| `zh_test_all.sh` | Runs every test in the tree on loopback. |
+| `zh_health.sh` | A read-only one-screen health check of a node. |
+| `dns_bench.py` | DNS answers per second and latency on loopback. |
+| `hdgl_bench.c`, `static_bench.c`, `substrate_check.c`, `pipe_bench.py` | Codec benchmark; wave carrier statistics; the substrate's operators; the live pipe benchmark. |
+| `embed.sh` | Turns the dashboard into `src/zh_web.c`. |
+| `import-pihole.sh` | Imports adlists, allow and deny entries and local records from Pi-hole. |
+| `make_public.sh`, `public_scan.sh`, `public-private-strings.txt` | Builds the sanitized public tree and refuses it if anything private remains. The strings file is never published. |
+
+**`deploy/`, `scripts/`, `web/`, `tri-emergent/`**
+
+| File | What it is |
+|---|---|
+| `deploy/install.sh` | A build-from-source install script for Debian and Ubuntu (needs a compiler); `install.sh` at the top is the simple installer. |
+| `deploy/proxmox-create-lxc.sh` | Run on a Proxmox host: makes a small Debian LXC and installs into it. |
+| `deploy/zchg-hole.env.example` | The commented example of `/etc/zchg-hole.env`. |
+| `deploy/zchg-hole.service` | The systemd unit (selftest before start, restart on failure, hardening). |
+| `scripts/zchg-force-dns.sh` | Optional firewall rules that force LAN DNS to this node and block resolver bypass. |
+| `scripts/zchg-gravity` | Downloads the adlists named in `adlists.txt`. |
+| `web/dashboard.html` | The dashboard's source: one page, no external assets. |
+| `web/zchg-logo-light.png`, `web/zchg-logo-dark.png` | The logo for light and dark pages. |
+| `tri-emergent/AXIOMS.md`, `NOTES.md`, `split_test.py` | The algebra the hybrid is built on, notes on what is built and open, and a split test of the readings of the collapse operator. |
+
+### DNS benchmark
+
+`python3 tools/dns_bench.py bin/zchg_daemon` measures answers per second and latency for blocked, local, cached and cold names on loopback and checks every answer. On the
+measured run (200,000-domain blocklist, 21 MiB resident): 42,000 to 51,000 answers per second with 0 wrong answers, p99 under 210 µs. See [RESULTS.md](RESULTS.md).
 
 ### Transport layer benchmark
 
@@ -309,6 +629,6 @@ the full list of what's verified, what isn't (including DHCPv6's live-exchange
 test coverage, which needs a real IPv6 stack to run), and what changed release
 to release.
 
-## :page_facing_up: License
+## License
 
-NGINX-derived files retain their original licensing. All diverging files are property of ZCHG.org. See `LICENSE` and the [legal notice](https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440).
+See [LICENSE](LICENSE).

@@ -2,10 +2,10 @@
 # proxmox-create-lxc.sh - run ON THE PROXMOX HOST as root. Creates a small Debian 12 LXC and installs the sinkhole.
 #   ./proxmox-create-lxc.sh zchg-sinkhole.zip
 # Options (environment):
-#   IP=192.168.0.77/24 [GW=192.168.0.1]   static address (STRONGLY recommended; default is DHCP).
+#   IP=192.168.1.2/24 [GW=192.168.1.1]   static address (STRONGLY recommended; default is DHCP).
 #                                         Must be on the same subnet as the Proxmox bridge; GW is auto-detected.
 #   CTID=<id>  HOSTNAME_CT=zchg-hole  STORAGE=local-lvm  TEMPLATE_STORAGE=local  BRIDGE=vmbr0  VLAN=<tag>
-#   DHCP_RANGE=192.168.0.100,192.168.0.200   also run the DHCP server (turn the router's DHCP off first)
+#   DHCP_RANGE=192.168.1.100,192.168.1.200   also run the DHCP server (turn the router's DHCP off first)
 #   UPSTREAMS="tls://1.1.1.1#cloudflare-dns.com,tls://9.9.9.9#dns.quad9.net"
 #   NS=1.1.1.1            DNS the container itself uses while installing
 #   DESTROY_ON_FAIL=1     remove the half-built container if anything fails (default: keep it for debugging)

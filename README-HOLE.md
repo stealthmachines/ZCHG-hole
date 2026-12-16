@@ -5,6 +5,12 @@ For install instructions, feature overview, and configuration, see
 more importantly, exactly what has and hasn't been exercised — read it before
 trusting this in front of a network you care about.
 
+## One table of presets, a Venn wheel, and an onion engine (redo-v33)
+
+- **Presets in C.** Every dashboard preset is one row of `src/zh_presets.c`, served at `/api/presets`; the dashboard no longer carries its own copy. `zchg_daemon --presets-test` (or `make test_presets`) applies all of them in a loop and checks that no preset leaves anything of the one before (all 64 ordered pairs), that Restore defaults returns the baseline, and that a hand-typed upstream is kept.
+- **The Venn colour wheel.** System tab, "Mode presets": three circles (resolves itself, mesh, encrypted or hidden transport). Each preset is a dot where its attributes meet; a dashed amber ring marks a third-party dependency. Idle it shows only circles and dots; hovering a dot shows its details and a click pins it and offers Apply.
+- **An onion engine in C** (`src/zh_onion.c`, `include/zh_onion.h`). Circuits of up to six hops, each layer a keyed-mix encryption with its own tag, the data stream layered per hop; libc and the tree's own mix only, no OpenSSL, not the Tor network. A node runs as a relay with `ZH_ONION=1`, `ZH_ONION_PORT` (9950) and `ZH_ONION_KEY` (`zchg_daemon --onion-key` makes one); a client builds a circuit with `zh_onion_open`. `make test_onion` runs three relays, a destination and a tap on loopback: exact data both ways, the destination sees only the exit, no relay sees the client, the first link carries no marker text, a wrong secret or unreachable hop drops the circuit, 40 circuits at once. **Not shown, not claimed:** forward secrecy (a relay's secret decrypts what was recorded for it), end-to-end integrity inside the stream, padding or cover traffic, or analysis of the mix as a cipher. The daemon runs the relay side; nothing routes DNS or the exit through circuits yet.
+
 ## v0.3 (2026-12-10)
 
 v0.3 is the 0.2 line plus everything below it in this file, verified live on a
@@ -187,3 +193,92 @@ Every preset below was checked specifically against what it claims to do, not ju
 - `ZH_PEERS` as a dashboard preset or a live-apply field — still restart-required; see "Mode presets" above for why it was deliberately left out of the HA/mesh preset instead of rushed in.
 
 A second DHCP(v4 or v6) server on the same network will conflict with this one outside of this project's own cluster-split mechanism; don't point two unrelated DHCP servers at the same pool.
+
+## Presets added with redo-v15
+
+| Preset | Sets | Status |
+|---|---|---|
+| HA / Mesh (modified) | `ZH_HDGL_UPSTREAM=1`, `ZH_SYNC_INTERVAL=30`, plus the redo-v14 specs: `ZH_ITERATIVE=1`, `ZH_DNSSEC=0`, `ZH_CACHE_MIN_TTL=300` | Exclusivity checked by `tests/test_presets.js`; not run on a live two-node cluster in this pass. Still needs `ZH_PEERS` (restart required) |
+| Standalone (redo-v14, no peer) | `ZH_ITERATIVE=1`, `ZH_DNSSEC=0`, `ZH_HDGL_UPSTREAM=0`, `ZH_CACHE_MIN_TTL=300`, `ZH_CACHE_MAX_TTL=86400` | Same test; no peer needed |
+| Tor (fast cache-first, private) | DoT upstreams (Cloudflare, Quad9, Google), `ZH_ITERATIVE=0`, cache TTL 300 to 86400, `ZH_PRIVACY=2` | Same test. Not routed through the Tor network. Untuned for ping time and bandwidth |
+
+What the presets cannot do: the redo-v14 tunnel (counterless ring, DNA, dense steps) is not wired into the daemon, so there is no setting that turns it on. The presets set what the daemon can express: root-hints resolution with no third-party resolver, local caching of repeats, and DNSSEC off because its validation uses OpenSSL. Unbound's thread count, buffer sizes, cache sizes, prefetch, serve-expired, and the `harden-*` options have no equivalent setting here; the sizes and workers are restart-required. The OpenNIC line in the supplied config (`2620:fe::fe`) is Quad9's IPv6 address, and was left out.
+
+## 0.4.0 (redo-v24 to redo-v25, 2026-12-14)
+
+- **Version** 0.3.0 to 0.4.0. Daemon behaviour is unchanged; the four named presets (Recursive, Recursive + DNSSEC, Forwarding DoH, Forwarding DoT) are unchanged. Only the HA / Mesh preset text was reworded.
+- **Hybrid pipe** (`aether/`): order-free frames with a sliding window and selective resend; a genome kept between sessions (checksum, fingerprint handshake, fixed-size table); a memo that makes known traffic cost a lookup instead of a ring fold (3 to 11 times faster on repeated traffic).
+- **Tests**: five tests were wrong or timing-fragile and are fixed (DHCPv6 client port, fixed sleeps in three replication tests, a hard-coded version); `tools/zh_test_all.sh` runs the whole tree in one command.
+- **Tools**: `tools/dns_bench.py` (DNS throughput and latency, answers verified), `tools/zh_health.sh` (read-only node check), `tools/make_public.sh` and `tools/public_scan.sh` (build the public release and refuse to ship anything private).
+- **Build**: `src/hdgl_atoms.c` includes `<stdio.h>` (gcc 15 refuses the implicit `snprintf`).
+- Results and method: [RESULTS.md](RESULTS.md).
+
+### The exit through the mesh tunnel (optional)
+
+Everything a LAN device does over TCP can leave from another node of the cluster, so a site such as findmyipaddress.com sees that node's address and never the home one. It is the cluster tunnel (`ZH_TUNNEL`) and nothing else: no proxy, no SOCKS, no browser setting, no third-party program.
+
+- **Home node** (the LAN's gateway): `ZH_TUNNEL_TRANSPARENT=1`, `ZH_TUNNEL_LISTEN=127.0.0.1:9900`, `ZH_TUNNEL_PEER=<exit node>`. Its firewall REDIRECTs every TCP connection from the LAN to that listener. The connection's real destination (`SO_ORIGINAL_DST`) goes in the tunnel's OPEN, in place of the fixed `ZH_TUNNEL_DEST`.
+- **Exit node**: `ZH_TUNNEL_EXIT=1`. It dials the destination itself, only if it is a public address.
+- **No way round the sinkhole**: the home node refuses any destination the sinkhole did not answer for (every A record it sends a client is remembered for its TTL, at least 5 minutes, at most a day, plus 10 minutes). A hardcoded address, or a DNS-over-HTTPS or DNS-over-TLS server whose name the sinkhole did not resolve, gets a closed connection. If the tunnel is down nothing is sent from home: the connection just fails.
+- **DNS leaves from the exit too**: on the home node set `ZH_UPSTREAMS=hdgl://<exit node>` and `ZH_ITERATIVE=0` (no resolving from the root servers at home), and `ZH_HDGL_UPSTREAM=1` on the exit. The exit's answer to a node behind NAT rides that node's poll reply (it cannot be dialled), and the home node keeps polling while a forwarded query waits. Checked live: 5 uncached names resolved through a home node and no DNS packet left the home network. The price: if the exit is down, the home node resolves nothing (it fails closed, it does not fall back to a direct query).
+- **DoH carried as the payload**: the hdgl:// forward to the exit carries the plain query; the exit node resolves it with its own upstream, so give the exit `ZH_UPSTREAMS=https://1.1.1.1/dns-query#cloudflare-dns.com` and `ZH_ITERATIVE=0`. Then a lookup from a LAN device goes device -> home node (plain, on the LAN) -> cluster tunnel -> exit node -> DoH to the upstream, and the upstream sees DNS-over-HTTPS from the exit's address. Checked live with a capture on the exit node: only TCP 443 to the upstream, nothing on port 53. This does not change any dashboard preset; it is the exit node's own setting.
+- **Test**: `tests/test_exit.py` runs in its own network namespace (`unshare -Urn`, no root, nothing on the host changes). A connection before any answer is refused; after the sinkhole answered it, 32,000 bytes go through the exit and back exact and the target sees the exit node's connection, not the client's; an address never answered for is refused; 40 connections at once come back exact.
+
+What it does not do, stated plainly:
+
+- **TCP over IPv4 only.** UDP (QUIC, other DNS), ICMP and IPv6 do not go through it. For none of them to reach the internet from home, the gateway must forward nothing else: `policy drop` on its forward chain, and no IPv6 on the LAN. Browsers fall back from QUIC to TCP. The rule set below was NOT yet run on a real gateway; the test above uses an iptables REDIRECT.
+- **Names answered over a different path are not learned**: only replies the sinkhole itself sends to a client count.
+- **One shared genome per peer and direction**: every connection through the exit teaches and uses the same genome, so the second tab benefits from the first and memory stays bounded (a genome per connection cost about 9 MB each and ran a home node out of memory within minutes of real browsing; found live). Both ends must apply records in the same order, so each record carries a number and an epoch and the receiver applies them strictly in number order. If a record is lost for good (a connection torn down with data in flight), everything behind it waits; after 3 seconds the receiver starts a new epoch, both genomes begin empty, and only the connections that had data in flight end (the rest carry on). A tab closed mid-download can therefore stall the other tabs for about 3 seconds. 150 connections at once peaked at about 113 MB on each node; at most 512 connections at once. a home node was raised from 256 MB to 1 GB for this.
+- **The tunnel only signs its traffic, it does not encrypt it** (the genome coding is not encryption). HTTPS stays encrypted end to end; plain HTTP is readable on the path between home and the exit node.
+- Slower than going direct: each connection opens over the cluster's frames. 40 connections of 3 KB each took 2.5 s together in the test, on loopback.
+
+Gateway rules (nft, on the home node; `eth0` is the LAN side, `192.168.0.0/24` the LAN, `9900` the listener port), not yet run on a real gateway:
+
+```
+sysctl -w net.ipv4.ip_forward=1
+nft add table ip zhexit
+nft add chain ip zhexit pre '{ type nat hook prerouting priority dstnat; }'
+nft add rule  ip zhexit pre iifname "eth0" ip saddr 192.168.0.0/24 ip daddr != 192.168.0.0/16 meta l4proto tcp redirect to :9900
+nft add chain ip zhexit nothing_forwarded '{ type filter hook forward priority filter; policy drop; }'
+```
+
+Hand out the node as the default gateway in DHCP (`dhcp-option router` equivalent in the dashboard) and as DNS.
+
+### Peers by a converged state, and cover frames (optional)
+
+`ZH_CONVERGE=1` ports the convergence idea from HDGL-fabric (`hdgl_genome_fabric.c`): nodes carry no names. Each makes a 32-bit digest at boot from the cluster secret and a nonce (never stored), sends it in a signed `LOCK` frame (type 0x0A) to its peers, and folds each peer's digest into its own (0.3 peer + 0.7 self). A peer is **locked** after three digests in a row within Hamming distance 3 of ours, and stays so while they keep arriving (15 s). A locked peer's frames are accepted from whatever address they arrive from, so the source-address check and `ZH_TUNNEL_NAT_PEERS` stop being needed: a peer that polls us is remembered as one that cannot be dialled, and its frames go out on its poll reply. `ZH_PEERS` still lists where to knock first. The `LOCK` frame is exempt from the address check; it is signed with the cluster secret like every frame, and it only moves digests.
+
+`ZH_CONCEAL=1` (with `ZH_CONVERGE`) sends the digest frame every `ZH_CONCEAL_MS` (250) at one size (`ZH_CONCEAL_BYTES`, 1024), the rest of it noise made with the keyed mix, so the link is never quiet on the wire and its small frames are all alike. It is a floor, not a ceiling: bursts above it are still seen, and the direction from a node that cannot be dialled to a node behind NAT is answered on the polls, so it is not covered. It conceals idleness and frame sizes, not how much you transfer.
+
+Not done: streams and genomes are still keyed by the peer's address, and the packets still go to that address. `tests/test_exit.py` runs the whole exit through the lock with `ZH_CONVERGE_TEST=1` (the sender's address rewritten by NAT, no NAT list, cover frames).
+
+### The pipe inside the daemon (optional)
+
+With `ZH_PIPE=1` on every node, cluster frames (DNS forwarded between nodes with `hdgl://`, tunnel, list sync, leases, gossip) go between nodes on the hybrid pipe instead of HTTP whenever a pipe session to that peer is up: authenticated and encrypted UDP datagrams, loss tolerant, coded by a genome that keeps learning. No session (peer down, behind NAT, pipe off) means the old HTTP path, so nothing is left without a way through. Settings: `ZH_PIPE`, `ZH_PIPE_PORT` (UDP, default the cluster port), `ZH_PIPE_DIR` (where genomes are kept between restarts), `ZH_PIPE_BIND`. The key comes from the cluster secret. The tunnel's stream coding now uses the genome too (both ends of a tunnel must run this version). Measured and not measured: [RESULTS.md](RESULTS.md) 3c; for single small queries the pipe is not smaller or faster than the HTTP frames.
+
+## A codec selector for the pipe, and transport presets (redo-v36)
+
+`ZH_PIPE_CODEC` chooses how this node's pipe frames are coded: `hybrid` (the genome and dense steps, the default), `plain` (encrypted bytes, no coding), `spiral8` (the bytes as 9-bit symbols of Spiral8 dense step frames) or `wave` (the aether wave link, read back at the sender and sent the hybrid way if a frame would not decode exactly). It changes live; the receiving end needs no setting because every frame says which codec made it. Measured on loopback with mixed traffic: hybrid 0.93x, plain 1.3x, Spiral8 2.3x, wave 3.0x of the bytes on the wire, all exact under 5% loss, reordering and duplication. The wave and Spiral8 codecs are still digital on the wire: they shape bytes, they do not shrink them.
+
+The dashboard's presets gained a second group, the transport group (pipe, codec, seal, converge): seven presets in the C table. A transport preset never undoes the DNS mode and a DNS preset never switches the pipe, seal or converge off.
+
+## Blends that cannot be duds, a palette, and Experimental mode (redo-v37)
+The foresight check's dud rules each have a fix now (`repair_state`, C), `/api/presets/repair` mends a proposal, `/api/presets/invent` makes a new usable blend (random, or tuned toward a goal profile), and the dashboard mends as you blend, shows what it adjusted, offers sliders for the free numbers, a palette of 12 new blends and an Experimental mode that shows the duds. See PRESETS.md. `zchg_daemon --presets-test` has a 14th check for it.
+
+## Gentle recovery and the installer (redo-v38)
+A changed setting is on trial: the env file as it was is kept as `env.good` in the data directory, and about `ZH_RECOVER_SECS` (30) seconds after the last change the node asks its own DNS port for `ZH_RECOVER_NAME` (`zchg.org`). An answer keeps the new configuration as the last known good one; four failed tries put the old one back and exit with status 75 so the service manager restarts it. A start that finds a change still on trial counts itself, and the fourth start without a confirmation puts the old configuration back. Fresh installs take their first answered probe as the baseline. It is per node and local, so one bad change cannot spread. `tests/test_recover.sh` walks the cases: baseline, confirm, revert, crash loop, manual restore. `install.sh` installs, joins, peers, reports and removes, with no packages and no downloads.
+
+## 0.05 (redo-v39 to redo-v41, 2026-12-16)
+
+- **Version** 0.4.0 to 0.05 (`ZH_VERSION`, shown in the dashboard header). The presets, the wheel, the safety net and the tunnel fixes below are what changed since the 0.4.0 notes above.
+- **A preset is offered only if it works flawlessly on this node (redo-v39).** Found by testing as a real gateway user (a client using one node as its gateway and its DNS). The dashboard hides a preset that would not work here (a dud, a change that must happen on both ends of a link at once, or one not yet tried live) unless Experimental mode is on, and says why. `POST /api/presets/apply` applies a preset or blend on the node and refuses what Experimental mode would be needed for. DoH, DoT and Recursive + DNSSEC were checked live on uncached names and are offered; a deliberately broken DNSSEC test domain is refused under DNSSEC.
+- **Transport presets stack.** Pipe codecs, Sealed and Converge set only their own keys; choosing a codec no longer switches sealing off and cuts the node from its peers.
+- **The safety net also checks the peers.** After a change it asks for a first-party name and also that the peers and the tunnel peer still answer a real exchange; it undoes a change after which none does while some did before.
+- **Dashboard restart fixed.** The daemon runs as an unprivileged user and could not call the service manager; "Restart service now" now makes the daemon leave with status 75 and the unit's `Restart=on-failure` starts it again.
+- **The tunnel's restart stall (found in the tunnel).** A restarted gateway numbered its streams from 1 and began its shared genome from empty, but the exit kept the old process's genome and record numbers, so every record of the new process looked like a duplicate. Each side now sends a process id with every shared stream; the exit starts a fresh genome for that peer on a new id and closes the stale streams. After a VPS restart a test gateway was restarted four times in a row and every fetch answered.
+- **Tor does something (redo-v40).** `ZH_ONION_HOPS` (0 to 3) sends this node's own DoT and DoH upstream connections through a circuit of that many mesh peers, the last being the exit; it fails closed (never dials directly). Relay keys are derived from the cluster secret and each node's address, so nothing is handed around. This is the node's own lookups only, not your browsing, and not the Tor network; no forward secrecy, no end-to-end integrity inside the circuit, no padding.
+- **A cleared tunnel peer is no longer put back (redo-v41).** With the tunnel listener still set and `ZH_TUNNEL_PEER` emptied, the daemon refused to start, crash-looped, and the safety net restored the old value. It now keeps running with the tunnel entry off.
+- **Restore to a basic sinkhole (redo-v41).** A second restore beside Restore defaults: also turns the pipe, seal, converge and onion off and clears the peers and every tunnel role. Restore defaults is unchanged.
+- **Settings registry corrected.** `LN_HTTP_PORT` and `ZH_PEER_PORT` showed 8443 as their default; the daemon's default is 8080. The onion settings' help no longer says a key is required.
+- **Self-test.** `--presets-test` ignores the node's own cluster secret, so it gives the same answer on every node (on a node with a secret it had failed two checks only because the onion key could be derived).
+- **Benchmark.** Every preset measured through a test gateway; see RESULTS.md section 6. The finding to know: tunnelled downloads top out near 0.72 MB/s whatever the preset.

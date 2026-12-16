@@ -45,17 +45,17 @@ typedef struct {
 static const zhc_field_t FIELDS[] = {
     /* ---- Cluster identity -------------------------------------------------- */
     { "LN_LOCAL_NODE",     "Cluster", ZHC_STR,  "",             1, 0,
-      "This node's own address in the cluster lattice (required)." },
+      "This node's own address in the cluster lattice (required). IPv4 or IPv6." },
     { "LN_CLUSTER_SECRET", "Cluster", ZHC_STR,  "",             1, 1,
       "Shared secret HMAC-authenticating every cluster frame (required, keep it out of logs)." },
     { "LN_HTTP_PORT",      "Cluster", ZHC_INT,  "8080",        1, 0,
       "TCP port the cluster frame transport (gossip/sync/tunnel/HDGL-forward) listens on." },
-    { "LN_BIND",           "Cluster", ZHC_STR,  "0.0.0.0",      1, 0,
-      "Local address the cluster frame transport binds to." },
+    { "LN_BIND",           "Cluster", ZHC_STR,  "",             1, 0,
+      "Local address the cluster frame transport and the admin port bind to: an IPv4 or an IPv6 address, or empty for both (one IPv6 dual-stack socket). An IPv4 address means IPv4 only." },
     { "LN_SIMULATION",     "Cluster", ZHC_BOOL, "0",            1, 0,
       "Base transport simulation mode - leave off outside development." },
     { "ZH_PEERS",          "Cluster", ZHC_STR,  "",             1, 0,
-      "Comma-separated sibling node addresses for gossip, list sync, the tunnel, and HDGL DNS-forwarding." },
+      "Comma-separated sibling node addresses (IPv4 or IPv6) for gossip, list sync, the tunnel, and HDGL DNS-forwarding. List an IPv6 peer on every node that should reach it: gossip carries 32-bit addresses and cannot introduce one." },
     { "ZH_PEER_PORT",      "Cluster", ZHC_INT,  "8080",        1, 0,
       "Port used to reach ZH_PEERS (defaults to LN_HTTP_PORT)." },
     { "ZH_SYNC_INTERVAL",  "Cluster", ZHC_INT,  "300",          0, 0,
@@ -79,6 +79,8 @@ static const zhc_field_t FIELDS[] = {
       0, 0, "CIDRs allowed to query this resolver." },
     { "ZH_RATE_LIMIT",     "Network", ZHC_INT,  "1000",         0, 0,
       "Max queries per client per 60s (0 disables the limit)." },
+    { "ZH_AAAA",           "Network", ZHC_BOOL, "1",            0, 0,
+      "Answer AAAA (IPv6 address) questions. Off: every AAAA question gets an empty answer, so clients use IPv4 only; for a gateway whose exit carries IPv4 only. Local records still answer." },
     { "ZH_PRIVACY",        "Network", ZHC_INT,  "0",            0, 0,
       "Query-log redaction: 0 full, 1 hide client IP, 2 hide domain, 3 no log at all." },
     { "ZH_QUERY_LOG",      "Network", ZHC_BOOL, "1",            0, 0,
@@ -192,6 +194,8 @@ static const zhc_field_t FIELDS[] = {
       "Local address:port the tunnel accepts connections on (the \"home\" side)." },
     { "ZH_TUNNEL_TRANSPARENT", "Tunnel", ZHC_BOOL, "0",         1, 0,
       "Home node as the LAN's gateway: the firewall REDIRECTs every TCP connection to ZH_TUNNEL_LISTEN, its real destination is carried through the tunnel and dialed from the exit node, and only addresses this sinkhole answered for are opened." },
+    { "ZH_TUNNEL_V6",      "Tunnel", ZHC_BOOL, "0",             1, 0,
+      "Gateway for IPv6 too: the tunnel also listens on [::] at the ZH_TUNNEL_LISTEN port, and the firewall redirects IPv6 TCP to it (zchg-gateway.sh with V6=stack). Only AAAA answers this sinkhole gave out are carried; the exit dials public IPv6 addresses only. Off: IPv6 from the LAN is blocked (zchg-gateway.sh V6=block)." },
     { "ZH_CONVERGE",       "Tunnel", ZHC_BOOL, "0",             1, 0,
       "Admit cluster peers by a converged state (a digest each node folds toward its peers, locked within Hamming 3), not by the address a frame comes from." },
     { "ZH_CONCEAL",        "Tunnel", ZHC_BOOL, "0",             1, 0,
@@ -382,6 +386,8 @@ static void apply_live(const char *key, const char *value) {
         ZH.open_resolver = atoi(value) != 0;
     } else if (!strcmp(key, "ZH_RATE_LIMIT")) {
         ZH.rate_limit = atoi(value);
+    } else if (!strcmp(key, "ZH_AAAA")) {
+        ZH.aaaa_off = atoi(value) == 0;
     } else if (!strcmp(key, "ZH_PRIVACY")) {
         int p = atoi(value);
         ZH.privacy = (p < 0 || p > 3) ? 0 : p;

@@ -590,7 +590,7 @@ void zh_presets_apply_json(zh_sb_t *sb, const char *(*get)(const char *), const 
         int r = 0; if (zh_config_set(DEFAULTS[i].k, want.v[i], &r) == 0) { restart |= r; zh_sb_printf(sb, "%s{\"key\":", first ? "" : ","); first = 0; zh_sb_json_str(sb, DEFAULTS[i].k); zh_sb_printf(sb, ",\"from\":"); zh_sb_json_str(sb, cur.v[i]); zh_sb_printf(sb, ",\"to\":"); zh_sb_json_str(sb, want.v[i]); zh_sb_printf(sb, "}"); } }
     if (id && *id && !strcmp(id, "restore-all")) {       /* the node-layout settings the preset table does not manage: peers and the tunnel roles */
         static const char *CL[][2] = { { "ZH_TUNNEL", "0" }, { "ZH_TUNNEL_LISTEN", "" }, { "ZH_TUNNEL_PEER", "" }, { "ZH_TUNNEL_DEST", "" }, { "ZH_TUNNEL_TRANSPARENT", "0" },
-            { "ZH_TUNNEL_EXIT", "0" }, { "ZH_TUNNEL_PULL", "0" }, { "ZH_TUNNEL_NAT_PEERS", "" }, { "ZH_PEERS", "" }, { "ZH_PIPE_PEERS", "" } };
+            { "ZH_TUNNEL_EXIT", "0" }, { "ZH_TUNNEL_V6", "0" }, { "ZH_TUNNEL_PULL", "0" }, { "ZH_TUNNEL_NAT_PEERS", "" }, { "ZH_PEERS", "" }, { "ZH_PIPE_PEERS", "" } };
         for (size_t k = 0; k < sizeof CL / sizeof *CL; k++) { const char *c = getenv(CL[k][0]); if (!c || strcmp(c, CL[k][1]) == 0) continue;
             int r = 0; if (zh_config_set(CL[k][0], CL[k][1], &r) == 0) { restart |= r; zh_sb_printf(sb, "%s{\"key\":", first ? "" : ","); first = 0; zh_sb_json_str(sb, CL[k][0]); zh_sb_printf(sb, ",\"from\":"); zh_sb_json_str(sb, c); zh_sb_printf(sb, ",\"to\":"); zh_sb_json_str(sb, CL[k][1]); zh_sb_printf(sb, "}"); } }
     }

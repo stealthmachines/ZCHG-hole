@@ -76,7 +76,7 @@ static uint32_t fold(uint32_t self, uint32_t peer) {                        /* 0
     if (step == 0 && d != 0) step = d > 0 ? 1 : -1;
     return (uint32_t)((int64_t)self + step);
 }
-static const char *ipstr(uint32_t ip, char *b) { struct in_addr a = { ip }; inet_ntop(AF_INET, &a, b, INET_ADDRSTRLEN); return b; }
+static const char *ipstr(uint32_t ip, char *b) { zh_key_text(ip, b, INET6_ADDRSTRLEN); return b; }
 
 int zh_converge_admits(uint32_t ip) {
     if (!zh_converge_enabled()) return 0;

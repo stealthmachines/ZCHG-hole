@@ -88,8 +88,55 @@ static const char *ROOT_HINTS[] = {
     "198.41.0.4", "199.9.14.201", "192.33.4.12", "199.7.91.13", "192.203.230.10",
     "192.5.5.241", "192.112.36.4", "198.97.190.53", "192.36.148.17", "192.58.128.30",
     "193.0.14.129", "199.7.83.42", "202.12.27.33",
+    /* the same 13 servers over IPv6 (IANA root hints). Used only when this node can reach IPv6 (fam_ok). */
+    "2001:503:ba3e::2:30", "2001:500:200::b", "2001:500:2::c", "2001:500:2d::d", "2001:500:a8::e",
+    "2001:500:2f::f", "2001:500:12::d0d", "2001:500:1::53", "2001:7fe::53", "2001:503:c27::2:30",
+    "2001:7fd::1", "2001:500:9f::42", "2001:dc3::35",
 };
 #define ROOT_HINT_COUNT (sizeof(ROOT_HINTS) / sizeof(ROOT_HINTS[0]))
+
+#define ZH_IPLEN 46     /* a text address: IPv4 or IPv6 */
+
+/* Whether this node has a route for a family, found by connecting (not sending) a UDP socket to a root server; checked again every 30 s.
+ * A node with no IPv6 never lists IPv6 servers, a node with only IPv6 never lists IPv4 ones, and one with both uses both. */
+static int fam_ok(int v6) {
+    static int ok[2] = { 1, 0 }; static time_t at[2];
+    const char *force = getenv("ZH_ITER_FAMILIES");           /* "4", "6" or "46": use exactly these, no probing */
+    if (force && *force) return strchr(force, v6 ? '6' : '4') != NULL;
+    time_t now = time(NULL);
+    if (at[v6] != 0 && now - at[v6] < 30) return ok[v6];
+    at[v6] = now;
+    int fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0), r = 0;
+    if (fd >= 0) {
+        if (v6) { struct sockaddr_in6 a; memset(&a, 0, sizeof a); a.sin6_family = AF_INET6; a.sin6_port = htons(53); inet_pton(AF_INET6, "2001:503:ba3e::2:30", &a.sin6_addr); r = connect(fd, (struct sockaddr *)&a, sizeof a) == 0; }
+        else    { struct sockaddr_in a;  memset(&a, 0, sizeof a); a.sin_family = AF_INET;   a.sin_port = htons(53);  inet_pton(AF_INET, "198.41.0.4", &a.sin_addr); r = connect(fd, (struct sockaddr *)&a, sizeof a) == 0; }
+        close(fd);
+    }
+    ok[v6] = r;
+    return r;
+}
+
+/* Text address to socket address, port 53. 0 when it does not parse or this node has no route for its family. */
+static int sa_from(const char *ip, struct sockaddr_storage *ss, socklen_t *sl) {
+    memset(ss, 0, sizeof *ss);
+    if (strchr(ip, ':')) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)ss;
+        a->sin6_family = AF_INET6; a->sin6_port = htons(53);
+        if (inet_pton(AF_INET6, ip, &a->sin6_addr) != 1) return 0;
+        *sl = sizeof *a; return 1;
+    }
+    struct sockaddr_in *a = (struct sockaddr_in *)ss;
+    a->sin_family = AF_INET; a->sin_port = htons(53);
+    if (inet_pton(AF_INET, ip, &a->sin_addr) != 1) return 0;
+    *sl = sizeof *a; return 1;
+}
+
+/* A glue or answer record that this node can use: an A when IPv4 works, an AAAA when IPv6 works. Writes its text form. */
+static int addr_text(uint16_t type, uint16_t rdlen, const uint8_t *r, char *out, size_t cap) {
+    if (type == RRTYPE_A && rdlen == 4 && (fam_ok(0) || !fam_ok(1))) { snprintf(out, cap, "%u.%u.%u.%u", r[0], r[1], r[2], r[3]); return 1; }
+    if (type == RRTYPE_AAAA && rdlen == 16 && fam_ok(1)) return inet_ntop(AF_INET6, r, out, (socklen_t)cap) != NULL;
+    return 0;
+}
 
 static void rand_bytes(void *buf, size_t n) {
     if (getrandom(buf, n, 0) == (ssize_t)n) return;
@@ -319,15 +366,13 @@ static int query_tcp(const char *ip, const char *qname, uint16_t qtype, int want
                      uint64_t deadline_ms) {
     int ms = time_left_ms(deadline_ms);
     if (ms <= 0) return -1;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_storage sa; socklen_t sal = 0;
+    if (!sa_from(ip, &sa, &sal)) return -1;
+    int fd = socket(sa.ss_family, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
 
-    struct sockaddr_in sa; memset(&sa, 0, sizeof(sa));
-    sa.sin_family = AF_INET; sa.sin_port = htons(53);
-    if (inet_pton(AF_INET, ip, &sa.sin_addr) != 1) { close(fd); return -1; }
-
-    int rc = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
+    int rc = connect(fd, (struct sockaddr *)&sa, sal);
     if (rc != 0 && errno != EINPROGRESS) { close(fd); return -1; }
     if (rc != 0) {
         int err = 0; socklen_t el = sizeof(err);
@@ -382,21 +427,19 @@ static int query_one(const char *ip, const char *qname, uint16_t qtype, int want
                      uint64_t deadline_ms) {
     int ms = time_left_ms(deadline_ms);
     if (ms <= 0) return -1;
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_storage sa; socklen_t sal = 0;
+    if (!sa_from(ip, &sa, &sal)) return -1;
+    int fd = socket(sa.ss_family, SOCK_DGRAM, 0);
     if (fd < 0) return -1;
     struct timeval tv = { .tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    struct sockaddr_in sa; memset(&sa, 0, sizeof(sa));
-    sa.sin_family = AF_INET; sa.sin_port = htons(53);
-    if (inet_pton(AF_INET, ip, &sa.sin_addr) != 1) { close(fd); return -1; }
-
     uint16_t sent_id; char sent_qname[256]; uint8_t qbuf[320 + 16];
     size_t qlen = build_query(qname, qtype, want_dnssec, &sent_id, sent_qname, sizeof(sent_qname), qbuf, sizeof(qbuf));
     if (qlen == 0) { close(fd); return -1; }
 
-    if (sendto(fd, qbuf, qlen, 0, (struct sockaddr *)&sa, sizeof(sa)) != (ssize_t)qlen) { close(fd); return -1; }
+    if (sendto(fd, qbuf, qlen, 0, (struct sockaddr *)&sa, sal) != (ssize_t)qlen) { close(fd); return -1; }
 
     uint8_t buf[ZH_ITER_UDP_MSGBUF];
     ssize_t n = recv(fd, buf, sizeof(buf), 0);
@@ -658,12 +701,12 @@ typedef struct {
     char     zone[256];
     int      used, n;
     uint64_t expires_ms;
-    char     ips[ZH_ITER_MAX_NEXT][16];
+    char     ips[ZH_ITER_MAX_NEXT][ZH_IPLEN];
 } dc_entry_t;
 static dc_entry_t      g_dc[ZH_DC_SLOTS];
 static pthread_mutex_t g_dc_mx = PTHREAD_MUTEX_INITIALIZER;
 
-static void dc_put(const char *zone, const char ips[][16], int n, uint32_t ttl) {
+static void dc_put(const char *zone, const char ips[][ZH_IPLEN], int n, uint32_t ttl) {
     if (!zone[0] || n <= 0) return;
     if (ttl > ZH_KC_MAX_TTL) ttl = ZH_KC_MAX_TTL;
     if (ttl < 30) ttl = 30;
@@ -677,7 +720,7 @@ static void dc_put(const char *zone, const char ips[][16], int n, uint32_t ttl) 
     pthread_mutex_unlock(&g_dc_mx);
 }
 
-static int dc_get(const char *zone, char ips[][16]) {
+static int dc_get(const char *zone, char ips[][ZH_IPLEN]) {
     int n = 0;
     pthread_mutex_lock(&g_dc_mx);
     dc_entry_t *e = &g_dc[kc_slot(zone) % ZH_DC_SLOTS];
@@ -934,15 +977,30 @@ static void validate_terminal(const char **servers, int n_servers, const char *q
  * nested glue-less-NS lookups; `deadline_ms` is the whole resolution's
  * wall-clock ceiling (ZH_ITER_BUDGET_MS) so one that can't complete in
  * time fails fast instead of slowly. */
+/* The servers to start a walk from: the usable ones (a family this node cannot reach is left out), IPv4 and IPv6 taking turns, at most ZH_ITER_MAX_NEXT. */
+static int pick_start(const char **list, int n, const char **out) {
+    int a[64], b[64], na = 0, nb = 0, k = 0;
+    int hints = list == ROOT_HINTS;                      /* only the built-in root list is filtered by what this node can reach */
+    for (int i = 0; i < n && i < 64; i++) {
+        int v6 = strchr(list[i], ':') != NULL;
+        if (hints && !fam_ok(v6)) continue;
+        if (v6) b[nb++] = i; else a[na++] = i;
+    }
+    for (int i = 0; k < ZH_ITER_MAX_NEXT && (i < na || i < nb); i++) {
+        if (i < na && k < ZH_ITER_MAX_NEXT) out[k++] = list[a[i]];
+        if (i < nb && k < ZH_ITER_MAX_NEXT) out[k++] = list[b[i]];
+    }
+    return k;
+}
+
 static int iterate(const char **start_servers, int n_start_servers, const char *qname,
                    uint16_t qtype, int want_dnssec, parsed_t *result, int *dnssec_ad, int *dnssec_bogus,
                    int depth, uint64_t deadline_ms) {
     const char *servers[ZH_ITER_MAX_NEXT];
-    int n_servers = n_start_servers < ZH_ITER_MAX_NEXT ? n_start_servers : ZH_ITER_MAX_NEXT;
-    for (int i = 0; i < n_servers; i++) servers[i] = start_servers[i];
+    int n_servers = pick_start(start_servers, n_start_servers, servers);
 
-    char next_ips[ZH_ITER_MAX_NEXT][16];
-    char cur_ips[ZH_ITER_MAX_NEXT][16];   /* `servers` must not alias next_ips: the DS lookups below still
+    char next_ips[ZH_ITER_MAX_NEXT][ZH_IPLEN];
+    char cur_ips[ZH_ITER_MAX_NEXT][ZH_IPLEN];   /* `servers` must not alias next_ips: the DS lookups below still
                                            * need the CURRENT zone's servers after next_ips is refilled */
     const char *next_servers[ZH_ITER_MAX_NEXT];
     char cur_zone[256] = "";          /* zone the current `servers` are authoritative for */
@@ -962,7 +1020,7 @@ static int iterate(const char **start_servers, int n_start_servers, const char *
          * from the child's apex - wrong, and it would validate). */
         if (qtype == RRTYPE_DS) { z = strchr(qname, '.'); if (z) z++; }
         while (z && *z && !started_deep) {
-            char ips[ZH_ITER_MAX_NEXT][16];
+            char ips[ZH_ITER_MAX_NEXT][ZH_IPLEN];
             int n = dc_get(z, ips);
             if (n > 0) {
                 int kcs = want_dnssec ? kc_get(z, &st) : 1;
@@ -1003,8 +1061,7 @@ static int iterate(const char **start_servers, int n_start_servers, const char *
              * the cache only held one address): forget the shortcut and
              * walk from the root once, like a cold resolution. */
             started_deep = 0;
-            n_servers = n_start_servers < ZH_ITER_MAX_NEXT ? n_start_servers : ZH_ITER_MAX_NEXT;
-            for (int i = 0; i < n_servers; i++) servers[i] = start_servers[i];
+            n_servers = pick_start(start_servers, n_start_servers, servers);
             cur_zone[0] = '\0';
             memset(&st, 0, sizeof(st));
             st.enabled = want_dnssec;
@@ -1047,10 +1104,8 @@ static int iterate(const char **start_servers, int n_start_servers, const char *
             if (parse_name(p.msg, p.msg_len, p.authority[i].rdata_off, ns_name, sizeof(ns_name)) < 0) continue;
             int found = 0;
             for (int j = 0; j < p.n_additional; j++) {
-                if (strcasecmp(p.additional[j].name, ns_name) == 0 && p.additional[j].type == RRTYPE_A &&
-                    p.additional[j].rdlen == 4) {
-                    const uint8_t *r = p.msg + p.additional[j].rdata_off;
-                    snprintf(next_ips[n_next], sizeof(next_ips[n_next]), "%u.%u.%u.%u", r[0], r[1], r[2], r[3]);
+                if (strcasecmp(p.additional[j].name, ns_name) == 0 &&
+                    addr_text(p.additional[j].type, p.additional[j].rdlen, p.msg + p.additional[j].rdata_off, next_ips[n_next], sizeof(next_ips[n_next]))) {
                     next_servers[n_next] = next_ips[n_next];
                     n_next++;
                     found = 1;
@@ -1075,12 +1130,10 @@ static int iterate(const char **start_servers, int n_start_servers, const char *
                 parsed_t *nsp = (parsed_t *)malloc(sizeof(parsed_t));
                 if (!nsp) break;
                 int ns_ad = 0, ns_bogus = 0;
-                if (iterate(start_servers, n_start_servers, noglue_ns[i], RRTYPE_A, 0, nsp,
+                if (iterate(start_servers, n_start_servers, noglue_ns[i], fam_ok(0) ? RRTYPE_A : RRTYPE_AAAA, 0, nsp,
                            &ns_ad, &ns_bogus, depth + 1, deadline_ms) != 0) { free(nsp); continue; }
                 for (int k = 0; k < nsp->n_answers && n_next < ZH_ITER_MAX_NEXT; k++) {
-                    if (nsp->answers[k].type != RRTYPE_A || nsp->answers[k].rdlen != 4) continue;
-                    const uint8_t *r = nsp->msg + nsp->answers[k].rdata_off;
-                    snprintf(next_ips[n_next], sizeof(next_ips[n_next]), "%u.%u.%u.%u", r[0], r[1], r[2], r[3]);
+                    if (!addr_text(nsp->answers[k].type, nsp->answers[k].rdlen, nsp->msg + nsp->answers[k].rdata_off, next_ips[n_next], sizeof(next_ips[n_next]))) continue;
                     next_servers[n_next] = next_ips[n_next];
                     n_next++;
                     break;   /* one address is enough per NS name */
@@ -1132,7 +1185,7 @@ static int iterate(const char **start_servers, int n_start_servers, const char *
             for (int i = 0; i < p.n_authority; i++)
                 if (p.authority[i].type == RRTYPE_NS && strcasecmp(p.authority[i].name, child_zone) == 0 && p.authority[i].ttl < ttl)
                     ttl = p.authority[i].ttl;
-            if (start_servers == ROOT_HINTS) dc_put(child_zone, (const char (*)[16])next_ips, n_next, ttl);
+            if (start_servers == ROOT_HINTS) dc_put(child_zone, (const char (*)[ZH_IPLEN])next_ips, n_next, ttl);
         }
         snprintf(cur_zone, sizeof(cur_zone), "%s", child_zone);
         for (int i = 0; i < n_next; i++) {

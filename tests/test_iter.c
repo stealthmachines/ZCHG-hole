@@ -151,7 +151,46 @@ static uint32_t ipnum(const char *dotted) {
     return ntohl(a.s_addr);
 }
 
-enum { ROLE_ROOT, ROLE_AUTH, ROLE_BLACKHOLE };
+/* A referral whose glue is an AAAA record (the NS's IPv6 address). */
+static void build_referral6(msgbuf_t *m, const uint8_t *req, size_t qend, const char *child_zone,
+                            const char *ns_name, const char *glue6) {
+    reply_start(m, req, 0x8000, 0, 1, 1, qend);
+    mb_name(m, child_zone);
+    mb_u16(m, 2 /*NS*/); mb_u16(m, 1); mb_u32(m, 300);
+    size_t rdlen_pos = m->len; mb_u16(m, 0);
+    size_t rdata_start = m->len;
+    mb_name(m, ns_name);
+    size_t rdlen = m->len - rdata_start;
+    m->buf[rdlen_pos] = (uint8_t)(rdlen >> 8); m->buf[rdlen_pos + 1] = (uint8_t)rdlen;
+    mb_name(m, ns_name);
+    mb_u16(m, 28 /*AAAA*/); mb_u16(m, 1); mb_u32(m, 300);
+    mb_u16(m, 16);
+    struct in6_addr a; inet_pton(AF_INET6, glue6, &a);
+    mb_bytes(m, &a, 16);
+}
+
+enum { ROLE_ROOT, ROLE_AUTH, ROLE_BLACKHOLE, ROLE_ROOT6 };
+
+/* An IPv6 root on ::1 : refers "v6glue.example.test" to ns1 with AAAA glue ::ffff:127.0.0.22, which is the IPv4 fake auth reached through an IPv6 socket. */
+static void fake_root6_loop(void) {
+    int fd = socket(AF_INET6, SOCK_DGRAM, 0);
+    int one = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in6 sa; memset(&sa, 0, sizeof(sa));
+    sa.sin6_family = AF_INET6; sa.sin6_port = htons(53); sa.sin6_addr = in6addr_loopback;
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) { _exit(1); }
+    for (;;) {
+        uint8_t req[600]; struct sockaddr_in6 from; socklen_t fl = sizeof(from);
+        ssize_t n = recvfrom(fd, req, sizeof(req), 0, (struct sockaddr *)&from, &fl);
+        if (n < 12) continue;
+        char qname[256];
+        size_t qend = decode_qname(req, (size_t)n, qname, sizeof(qname));
+        if (qend + 2 > (size_t)n) continue;
+        qend += 4;
+        msgbuf_t m;
+        build_referral6(&m, req, qend, "example.test", "ns1.example.test", "::ffff:127.0.0.22");
+        sendto(fd, m.buf, m.len, 0, (struct sockaddr *)&from, fl);
+    }
+}
 
 static void fake_server_loop(int role) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -201,6 +240,7 @@ static void fake_server_loop(int role) {
         } else {
             if (qtype == 1 && strcmp(qname, "www.example.test") == 0) build_a(&m, req, qend, qname, ipnum("1.2.3.4"));
             else if (qtype == 1 && strcmp(qname, "withglue.example.test") == 0) build_a(&m, req, qend, qname, ipnum("9.9.9.9"));
+            else if (qtype == 1 && strcmp(qname, "v6glue.example.test") == 0) build_a(&m, req, qend, qname, ipnum("5.6.7.8"));
             else if (qtype == 1 && strcmp(qname, "alias.example.test") == 0) build_cname(&m, req, qend, qname, "target.example.test");
             else if (qtype == 1 && strcmp(qname, "target.example.test") == 0) build_a(&m, req, qend, qname, ipnum("5.6.7.8"));
             else if (qtype == 1 && strcmp(qname, "danglingcname.example.test") == 0) build_cname(&m, req, qend, qname, "doesnotexist.example.test");
@@ -251,12 +291,15 @@ static int has_name_bytes(const uint8_t *out, size_t outlen, const char *name) {
 static const char **one(const char *ip) { static const char *a[1]; a[0] = ip; return a; }
 
 int main(void) {
+    setenv("ZH_ITER_FAMILIES", "46", 1);     /* the fake servers are on loopback: use both families without probing for a route */
     pid_t root_pid = fork();
     if (root_pid == 0) { fake_server_loop(ROLE_ROOT); _exit(0); }
     pid_t auth_pid = fork();
     if (auth_pid == 0) { fake_server_loop(ROLE_AUTH); _exit(0); }
     pid_t bh_pid = fork();
     if (bh_pid == 0) { fake_server_loop(ROLE_BLACKHOLE); _exit(0); }
+    pid_t r6_pid = fork();
+    if (r6_pid == 0) { fake_root6_loop(); _exit(0); }
     usleep(150000);   /* let all children bind before the first query */
 
     const char **roots = one(ROOT_IP);
@@ -315,6 +358,21 @@ int main(void) {
     check("an unreachable server fails within the overall budget, not stacked per-attempt timeouts",
          rc < 0 && elapsed_ms < 2500, tbuf);
 
+    /* 7. IPv6: the walk starts at a server given by its IPv6 address, follows a referral whose glue is an AAAA record, and gets the answer.
+     *    Skipped where the machine has no IPv6 loopback. */
+    {
+        int s6 = socket(AF_INET6, SOCK_DGRAM, 0), have6 = 0;
+        if (s6 >= 0) { struct sockaddr_in6 t; memset(&t, 0, sizeof t); t.sin6_family = AF_INET6; t.sin6_addr = in6addr_loopback; t.sin6_port = htons(5353); have6 = bind(s6, (struct sockaddr *)&t, sizeof t) == 0; close(s6); }
+        if (!have6) printf("SKIP  7. IPv6: no IPv6 loopback here\n");
+        else {
+            const char **r6 = one("::1");
+            qlen = build_client_query("v6glue.example.test", 1, q);
+            rc = zh_iterative_resolve_seeded(r6, 1, q, qlen, out, sizeof(out));
+            check("IPv6: starts at an IPv6 server and follows AAAA glue", rc > 0 && (out[3] & 0xF) == 0 && has_a_record(out, (size_t)rc, "5.6.7.8"), "");
+        }
+    }
+
+    kill(r6_pid, SIGKILL); waitpid(r6_pid, NULL, 0);
     kill(root_pid, SIGKILL); kill(auth_pid, SIGKILL); kill(bh_pid, SIGKILL);
     waitpid(root_pid, NULL, 0); waitpid(auth_pid, NULL, 0); waitpid(bh_pid, NULL, 0);
 

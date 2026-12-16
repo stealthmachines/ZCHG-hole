@@ -314,8 +314,8 @@ static void ep_peers(zh_resp_t *r) {
     zh_sb_printf(&sb, "{\"sync_interval\":%d,\"last_push\":%lld,\"pushed\":%llu,\"applied\":%llu,\"peers\":[", ZH.sync_interval,
                  (long long)ZH.sync_last_push, (unsigned long long)ZH.sync_pushed, (unsigned long long)ZH.sync_applied);
     for (int i = 0; i < ZH.peer_count; i++) {
-        char b[INET_ADDRSTRLEN];
-        inet_ntop(AF_INET, &ZH.peers[i], b, sizeof(b));
+        char b[INET6_ADDRSTRLEN];
+        zh_key_text(ZH.peers[i], b, sizeof(b));
         zh_sb_printf(&sb, "%s", i ? "," : "");
         zh_sb_json_str(&sb, b);
     }

@@ -76,7 +76,9 @@ static int __attribute__((unused)) zchg_transport_socket_nonblocking(int fd) {
 
 int zchg_transport_socket_connect(uint32_t peer_ip, uint16_t peer_port, uint32_t local_ip) {
     if (zh_seal_enabled()) return zh_seal_dial(peer_ip, local_ip);     /* the link is sealed (zh_seal.c): no HTTP on the wire between nodes */
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_storage addr; socklen_t addr_len;
+    if (zh_key_sockaddr(peer_ip, peer_port, &addr, &addr_len) != 0) return -1;
+    int fd = socket(addr.ss_family, SOCK_STREAM, 0);
     if (fd < 0) {
         return -1;
     }
@@ -114,20 +116,12 @@ int zchg_transport_socket_connect(uint32_t peer_ip, uint16_t peer_port, uint32_t
          * failure (e.g. local_ip not actually assigned to any interface on
          * this host) falls through to an unbound connect rather than
          * failing outright. */
-        struct sockaddr_in src;
-        memset(&src, 0, sizeof(src));
-        src.sin_family = AF_INET;
-        src.sin_addr.s_addr = local_ip;
-        (void)bind(fd, (struct sockaddr *)&src, sizeof(src));
+        struct sockaddr_storage src; socklen_t src_len;
+        if (zh_key_sockaddr(local_ip, 0, &src, &src_len) == 0 && src.ss_family == addr.ss_family)     /* the same family only: an IPv6 peer is reached from this node's IPv6 address */
+            (void)bind(fd, (struct sockaddr *)&src, src_len);
     }
 
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(peer_port);
-    addr.sin_addr.s_addr = peer_ip;
-
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    if (connect(fd, (struct sockaddr *)&addr, addr_len) != 0) {
         close(fd);
         return -1;
     }
@@ -260,9 +254,7 @@ pick_connection:
     }
 
     char peer_text[64];
-    struct in_addr peer_addr;
-    peer_addr.s_addr = peer_ip;
-    snprintf(peer_text, sizeof(peer_text), "%s", inet_ntoa(peer_addr));
+    zh_key_text(peer_ip, peer_text, sizeof(peer_text));
 
     char header[512];
     int header_len = snprintf(
@@ -364,7 +356,7 @@ int zchg_frame_build_http(zchg_transport_server_t *server, uint32_t peer_ip, zch
     if (zchg_hmac_sign_frame(frame, server->cluster_secret, server->secret_len) != 0) return -1;
     uint8_t *fb = NULL; size_t fl = 0;
     if (zchg_frame_serialize(frame, &fb, &fl) != 0) return -1;
-    struct in_addr pa; pa.s_addr = peer_ip;
+    char pa_text[64]; zh_key_text(peer_ip, pa_text, sizeof pa_text);
     char header[512];
     int hl = snprintf(header, sizeof(header),
         "POST zchg://%s/frame HTTP/1.1\r\n"
@@ -374,7 +366,7 @@ int zchg_frame_build_http(zchg_transport_server_t *server, uint32_t peer_ip, zch
         "Connection: keep-alive\r\n"
         "X-ZCHG-Scheme: zchg://\r\n"
         "X-ZCHG-Mode: native-c\r\n"
-        "\r\n", inet_ntoa(pa), peer_ip, fl);
+        "\r\n", pa_text, peer_ip, fl);
     if (hl < 0 || (size_t)hl >= sizeof(header)) { free(fb); return -1; }
     uint8_t *buf = malloc((size_t)hl + fl);
     if (!buf) { free(fb); return -1; }

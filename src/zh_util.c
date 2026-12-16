@@ -3,6 +3,8 @@
  */
 #define _GNU_SOURCE
 #include "zchg_hole.h"
+#include "zchg_transport.h"
+#include <pthread.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -347,4 +349,68 @@ int zh_parse_hex(const char *s, uint8_t *out, size_t out_cap, size_t *out_len) {
     }
     *out_len = n / 2;
     return 0;
+}
+
+/* ---- node addresses as 32-bit keys: IPv4 as itself, IPv6 as a key in the 240/4 block (see zchg_transport.h) ---- */
+#define KEY6_MAX 256
+static pthread_mutex_t g_key_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint32_t key; uint8_t b[16]; } g_key6[KEY6_MAX];
+static int g_key6_n;
+
+int zh_key_is6(uint32_t key) { return (ntohl(key) & 0xF0000000u) == 0xF0000000u; }
+
+static uint32_t key6_register(const uint8_t *b) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 16; i++) { h ^= b[i]; h *= 16777619u; }
+    uint32_t key = htonl(0xF0000000u | ((h ^ (h >> 28)) & 0x0FFFFFFFu) | 1u);
+    pthread_mutex_lock(&g_key_mu);
+    for (int i = 0; i < g_key6_n; i++) if (g_key6[i].key == key) { uint32_t r = memcmp(g_key6[i].b, b, 16) == 0 ? key : 0; pthread_mutex_unlock(&g_key_mu); return r; }
+    if (g_key6_n >= KEY6_MAX) { pthread_mutex_unlock(&g_key_mu); return 0; }
+    g_key6[g_key6_n].key = key; memcpy(g_key6[g_key6_n].b, b, 16); g_key6_n++;
+    pthread_mutex_unlock(&g_key_mu);
+    return key;
+}
+
+static uint32_t key_from_addr(const zh_addr_t *a) {
+    static const uint8_t mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+    uint32_t k;
+    if (a->fam == 4) { memcpy(&k, a->b, 4); return k; }
+    if (a->fam == 6 && memcmp(a->b, mapped, 12) == 0) { memcpy(&k, a->b + 12, 4); return k; }
+    return a->fam == 6 ? key6_register(a->b) : 0;
+}
+
+uint32_t zh_key_from_text(const char *text) {
+    zh_addr_t a;
+    return text && zh_addr_parse(text, &a) == 0 ? key_from_addr(&a) : 0;
+}
+
+uint32_t zh_key_from_sockaddr(const struct sockaddr *sa) {
+    zh_addr_t a; memset(&a, 0, sizeof a);
+    if (sa->sa_family == AF_INET) { a.fam = 4; memcpy(a.b, &((const struct sockaddr_in *)sa)->sin_addr, 4); }
+    else if (sa->sa_family == AF_INET6) { a.fam = 6; memcpy(a.b, &((const struct sockaddr_in6 *)sa)->sin6_addr, 16); }
+    else return 0;
+    return key_from_addr(&a);
+}
+
+int zh_key_sockaddr(uint32_t key, uint16_t port, struct sockaddr_storage *ss, socklen_t *sl) {
+    memset(ss, 0, sizeof *ss);
+    if (!zh_key_is6(key)) {
+        struct sockaddr_in *a = (struct sockaddr_in *)ss;
+        a->sin_family = AF_INET; a->sin_port = htons(port); a->sin_addr.s_addr = key; *sl = sizeof *a; return 0;
+    }
+    pthread_mutex_lock(&g_key_mu);
+    for (int i = 0; i < g_key6_n; i++) if (g_key6[i].key == key) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)ss;
+        a->sin6_family = AF_INET6; a->sin6_port = htons(port); memcpy(&a->sin6_addr, g_key6[i].b, 16); *sl = sizeof *a;
+        pthread_mutex_unlock(&g_key_mu); return 0;
+    }
+    pthread_mutex_unlock(&g_key_mu);
+    return -1;
+}
+
+void zh_key_text(uint32_t key, char *buf, size_t cap) {
+    struct sockaddr_storage ss; socklen_t sl;
+    if (zh_key_sockaddr(key, 0, &ss, &sl) != 0) { snprintf(buf, cap, "?"); return; }
+    if (ss.ss_family == AF_INET6) inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ss)->sin6_addr, buf, (socklen_t)cap);
+    else inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, buf, (socklen_t)cap);
 }

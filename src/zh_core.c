@@ -271,6 +271,7 @@ static void load_config(zchg_transport_server_t *srv) {
         if (zh_addr_parse(envs("ZH_BLOCK_IP6", ""), &b6) == 0 && b6.fam == 6) { ZH.block_ip6_set = 1; memcpy(ZH.block_ip6, b6.b, 16); }
     }
 
+    ZH.aaaa_off = envl("ZH_AAAA", 1) == 0;
     ZH.privacy = (int)envl("ZH_PRIVACY", 0);
     if (ZH.privacy < 0 || ZH.privacy > 3) ZH.privacy = 0;
     ZH.rate_limit = (int)envl("ZH_RATE_LIMIT", 1000);
@@ -306,7 +307,8 @@ static void load_config(zchg_transport_server_t *srv) {
     snprintf(peers, sizeof(peers), "%s", envs("ZH_PEERS", ""));
     for (char *t = strtok_r(peers, ", ", &save); t && ZH.peer_count < ZCHG_MAX_PEERS; t = strtok_r(NULL, ", ", &save)) {
         struct in_addr a;
-        if (inet_pton(AF_INET, t, &a) != 1) { fprintf(stderr, "[ZH] ignoring bad peer '%s'\n", t); continue; }
+        a.s_addr = zh_key_from_text(t);
+        if (a.s_addr == 0) { fprintf(stderr, "[ZH] ignoring bad peer '%s'\n", t); continue; }
         if (srv && a.s_addr == srv->local_ip) continue;
         ZH.peers[ZH.peer_count++] = a.s_addr;
         if (srv && srv->lattice.peer_count < ZCHG_MAX_PEERS) {

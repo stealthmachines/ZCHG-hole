@@ -99,7 +99,7 @@ typedef struct {
     int           established;     /* both tx/rx keyed - see OPEN/OPEN_ACK below */
     int           is_origin;       /* 1 = we accepted the local app connection and sent OPEN */
     int           shared;          /* 1 = this stream codes with its peer's shared genome (every exit connection to that peer teaches and uses the same one) */
-    char          dest[48];        /* "a.b.c.d:port" this stream's OPEN named (transparent mode); empty = ZH_TUNNEL_DEST */
+    char          dest[96];        /* "a.b.c.d:port" or "[v6]:port" this stream's OPEN named (transparent mode); empty = ZH_TUNNEL_DEST */
     hdgl_wire_t   tx;               /* seals local_fd's bytes into 256-byte Tafel frames we send */
     hdgl_wire_t   rx;               /* opens the peer's frames into local_fd's bytes */
     uint8_t      *sent;             /* ring of our last ZH_TUNNEL_RING_FRAMES sealed frames, by index, for resend */
@@ -116,6 +116,8 @@ typedef struct {
 
 static int       g_enabled;
 static int       g_listen_fd = -1;
+static int       g_listen6_fd = -1;      /* ZH_TUNNEL_V6: the same listener on [::], for the IPv6 TCP a gateway redirects to it */
+static int       g_v6;
 static uint32_t  g_peer_ip;         /* ZH_TUNNEL_PEER, network order - home side only */
 /* ---- the exit: every TCP connection a LAN device makes, carried through the mesh tunnel and dialed from the exit node ----
  * ZH_TUNNEL_TRANSPARENT=1 (home node, which is the LAN's gateway; its firewall REDIRECTs every TCP connection to the listener): the connection's real destination
@@ -146,7 +148,31 @@ static int public_v4(uint32_t ip_be) {
     if (o1 == 100 && o2 >= 64 && o2 <= 127) return 0;
     return 1;
 }
-/* called by the sinkhole for every reply it sends to a client: the A records it gave out are the only addresses the exit will open */
+/* the same for IPv6: the AAAA records the sinkhole gave out. Global unicast only (2000::/3), without documentation, 6to4 and Teredo space. */
+typedef struct { uint8_t ip[16]; time_t until; } seen6_t;
+#define SEEN6_N 16384
+static seen6_t *g_seen6;
+static uint32_t h6(const uint8_t *b) { uint32_t h = 2166136261u; for (int i = 0; i < 16; i++) { h ^= b[i]; h *= 16777619u; } return h ^ (h >> 15); }
+static void seen6_note(const uint8_t *ip, time_t until) {
+    if (!g_seen6) return;
+    uint32_t h = h6(ip);
+    for (int k = 0; k < 8; k++) { seen6_t *e = &g_seen6[(h + (uint32_t)k) & (SEEN6_N - 1)]; if (memcmp(e->ip, ip, 16) == 0 || e->until < time(NULL)) { memcpy(e->ip, ip, 16); if (until > e->until || e->until < time(NULL)) e->until = until; return; } }
+    seen6_t *e = &g_seen6[h & (SEEN6_N - 1)]; memcpy(e->ip, ip, 16); e->until = until;
+}
+static int seen6_has(const uint8_t *ip) {
+    if (!g_seen6) return 0;
+    uint32_t h = h6(ip);
+    for (int k = 0; k < 8; k++) { seen6_t *e = &g_seen6[(h + (uint32_t)k) & (SEEN6_N - 1)]; if (memcmp(e->ip, ip, 16) == 0 && e->until >= time(NULL)) return 1; }
+    return 0;
+}
+static int public_v6(const uint8_t *b) {
+    if ((b[0] & 0xE0) != 0x20) return 0;
+    if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return 0;   /* 2001:db8::/32 documentation */
+    if (b[0] == 0x20 && b[1] == 0x02) return 0;                                   /* 2002::/16 6to4 */
+    if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return 0;          /* 2001::/32 Teredo */
+    return 1;
+}
+/* called by the sinkhole for every reply it sends to a client: the A and AAAA records it gave out are the only addresses the exit will open */
 static size_t dns_skip_name(const uint8_t *m, size_t n, size_t p) {   /* past a (possibly compressed) name; n+1 if it runs off the end */
     while (p < n) {
         if (m[p] == 0) return p + 1;
@@ -164,6 +190,7 @@ void zh_tunnel_learn_answer(const uint8_t *m, size_t n) {
         unsigned type = (unsigned)(m[p] << 8 | m[p + 1]), rl = (unsigned)(m[p + 8] << 8 | m[p + 9]);
         uint32_t ttl = (uint32_t)m[p + 4] << 24 | (uint32_t)m[p + 5] << 16 | (uint32_t)m[p + 6] << 8 | m[p + 7]; p += 10;
         if (p + rl > n) return;
+        if (type == 28 && rl == 16 && public_v6(m + p)) seen6_note(m + p, time(NULL) + (ttl < 300 ? 300 : ttl > 86400 ? 86400 : (time_t)ttl) + 600);
         if (type == 1 && rl == 4) { uint32_t ip; memcpy(&ip, m + p, 4); if (public_v4(ip)) seen_note(ip, time(NULL) + (ttl < 300 ? 300 : ttl > 86400 ? 86400 : (time_t)ttl) + 600); }
         p += rl;
     }
@@ -881,16 +908,16 @@ int zh_tunnel_handle_frame(const zchg_frame_t *frame) {
         tun_stream_t *s = stream_alloc();
         if (!s) return -1;
         zh_addr_t da; uint16_t dport;
-        if (zh_hostport_parse(dest, &da, &dport, 0) != 0 || da.fam != 4 || dport == 0 || (g_exit && !public_v4(*(uint32_t *)da.b))) {   /* the exit node dials public addresses only */
+        if (zh_hostport_parse(dest, &da, &dport, 0) != 0 || (da.fam != 4 && da.fam != 6) || dport == 0 || (g_exit && (da.fam == 4 ? !public_v4(*(uint32_t *)da.b) : !public_v6(da.b)))) {   /* the exit node dials public addresses only */
             queue_ctl(peer_ip, th.stream_id, TUN_OP_CLOSE, 0);
             return -1;
         }
-        int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        int fd = socket(da.fam == 6 ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
         if (fd < 0) return -1;
-        struct sockaddr_in a; memset(&a, 0, sizeof(a));
-        a.sin_family = AF_INET; a.sin_port = htons(dport);
-        memcpy(&a.sin_addr, da.b, 4);
-        int crc = connect(fd, (struct sockaddr *)&a, sizeof(a));
+        struct sockaddr_storage ds; socklen_t dsl; memset(&ds, 0, sizeof ds);
+        if (da.fam == 6) { struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ds; a6->sin6_family = AF_INET6; a6->sin6_port = htons(dport); memcpy(&a6->sin6_addr, da.b, 16); dsl = sizeof *a6; }
+        else { struct sockaddr_in *a4 = (struct sockaddr_in *)&ds; a4->sin_family = AF_INET; a4->sin_port = htons(dport); memcpy(&a4->sin_addr, da.b, 4); dsl = sizeof *a4; }
+        int crc = connect(fd, (struct sockaddr *)&ds, dsl);
         if (crc != 0 && errno == EINPROGRESS) {               /* wait for the dial: data may follow at once */
             struct pollfd pf = { .fd = fd, .events = POLLOUT };
             int soerr = 0; socklen_t sl = sizeof(soerr);
@@ -958,12 +985,21 @@ int zh_tunnel_handle_frame(const zchg_frame_t *frame) {
 
 /* ---- local listener (home side only) ------------------------------------ */
 
-static void accept_local(void) {
+static void accept_local(int lfd, int v6) {
     for (;;) {
-        int fd = accept4(g_listen_fd, NULL, NULL, SOCK_NONBLOCK);
+        int fd = accept4(lfd, NULL, NULL, SOCK_NONBLOCK);
         if (fd < 0) return;
-        char tdest[48] = "";
-        if (g_transparent) {                                   /* where was this connection really going? only where the sinkhole sent it */
+        char tdest[96] = "";
+        if (g_transparent && v6) {                             /* the same for IPv6: the redirected connection's real destination (IP6T_SO_ORIGINAL_DST), only if the sinkhole gave out that AAAA */
+            struct sockaddr_in6 od6; socklen_t ol6 = sizeof od6;
+            int gs = getsockopt(fd, SOL_IPV6, 80, &od6, &ol6);
+            if (gs != 0 || od6.sin6_family != AF_INET6 || !public_v6((const uint8_t *)&od6.sin6_addr) || !seen6_has((const uint8_t *)&od6.sin6_addr)) {
+                if (g_debug) fprintf(stderr, "[ZH] tunnel: refused an IPv6 connection (getsockopt %d)\n", gs);
+                g_refused_dst++; close(fd); continue;
+            }
+            char ab6[INET6_ADDRSTRLEN]; inet_ntop(AF_INET6, &od6.sin6_addr, ab6, sizeof ab6);
+            snprintf(tdest, sizeof tdest, "[%s]:%u,s,r%08x", ab6, (unsigned)ntohs(od6.sin6_port), (unsigned)g_boot);
+        } else if (g_transparent) {                            /* where was this connection really going? only where the sinkhole sent it */
             struct sockaddr_in od; socklen_t ol = sizeof od;
             int gs = getsockopt(fd, SOL_IP, SO_ORIGINAL_DST, &od, &ol);
             if (gs != 0 || od.sin_family != AF_INET || !public_v4(od.sin_addr.s_addr) || !seen_has(od.sin_addr.s_addr)) {
@@ -1002,8 +1038,8 @@ int zh_tunnel_init(void) {
     {
         char list[512]; snprintf(list, sizeof(list), "%s", envs("ZH_TUNNEL_NAT_PEERS", ""));
         for (char *t = strtok(list, ", "); t && g_nat_n < ZH_TUNNEL_NAT_MAX; t = strtok(NULL, ", ")) {
-            struct in_addr a;
-            if (inet_pton(AF_INET, t, &a) == 1) g_nat[g_nat_n++] = a.s_addr;
+            struct in_addr a; a.s_addr = zh_key_from_text(t);
+            if (a.s_addr != 0) g_nat[g_nat_n++] = a.s_addr;
             else fprintf(stderr, "[ZH] bad ZH_TUNNEL_NAT_PEERS entry '%s'\n", t);
         }
         g_pull = atoi(envs("ZH_TUNNEL_PULL", "0")) != 0;
@@ -1014,8 +1050,8 @@ int zh_tunnel_init(void) {
     const char *listen_s = getenv("ZH_TUNNEL_LISTEN");
     const char *peer_s = getenv("ZH_TUNNEL_PEER");
     const char *dest_s = getenv("ZH_TUNNEL_DEST");
-    g_transparent = atoi(envs("ZH_TUNNEL_TRANSPARENT", "0")) != 0; g_exit = atoi(envs("ZH_TUNNEL_EXIT", "0")) != 0;
-    if (g_transparent) { g_seen = calloc(SEEN_N, sizeof *g_seen); if (!g_seen) return -1; if (!dest_s || !*dest_s) dest_s = "0.0.0.0:0"; }
+    g_transparent = atoi(envs("ZH_TUNNEL_TRANSPARENT", "0")) != 0; g_exit = atoi(envs("ZH_TUNNEL_EXIT", "0")) != 0; g_v6 = atoi(envs("ZH_TUNNEL_V6", "0")) != 0;
+    if (g_transparent) { g_seen = calloc(SEEN_N, sizeof *g_seen); if (!g_seen) return -1; g_seen6 = calloc(SEEN6_N, sizeof *g_seen6); if (!g_seen6) return -1; if (!dest_s || !*dest_s) dest_s = "0.0.0.0:0"; }
 
     if (listen_s && *listen_s && (!peer_s || !*peer_s))      /* a cleared ZH_TUNNEL_PEER must not stop the daemon (the safety net would then put the old value back): the entry stays off */
         fprintf(stderr, "[ZH] tunnel: ZH_TUNNEL_LISTEN is set but ZH_TUNNEL_PEER is empty: the tunnel entry stays off\n");
@@ -1028,8 +1064,8 @@ int zh_tunnel_init(void) {
         if (zh_hostport_parse(listen_s, &la, &lport, 0) != 0 || la.fam != 4 || lport == 0) {
             fprintf(stderr, "[ZH] bad ZH_TUNNEL_LISTEN '%s'\n", listen_s); return -1;
         }
-        struct in_addr pa;
-        if (inet_pton(AF_INET, peer_s, &pa) != 1) { fprintf(stderr, "[ZH] bad ZH_TUNNEL_PEER '%s'\n", peer_s); return -1; }
+        struct in_addr pa; pa.s_addr = zh_key_from_text(peer_s);
+        if (pa.s_addr == 0) { fprintf(stderr, "[ZH] bad ZH_TUNNEL_PEER '%s'\n", peer_s); return -1; }
         g_peer_ip = pa.s_addr;
         snprintf(g_dest, sizeof(g_dest), "%s", dest_s);
 
@@ -1044,6 +1080,17 @@ int zh_tunnel_init(void) {
             fprintf(stderr, "[ZH] tunnel listen bind/listen failed: %s\n", strerror(errno));
             close(g_listen_fd); g_listen_fd = -1;
             return -1;
+        }
+        if (g_v6 && g_transparent) {                         /* the IPv6 listener: same port, on [::] only */
+            g_listen6_fd = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK, 0);
+            if (g_listen6_fd >= 0) {
+                int on = 1; setsockopt(g_listen6_fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); setsockopt(g_listen6_fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on);
+                struct sockaddr_in6 s6; memset(&s6, 0, sizeof s6); s6.sin6_family = AF_INET6; s6.sin6_port = htons(lport); s6.sin6_addr = in6addr_any;
+                if (bind(g_listen6_fd, (struct sockaddr *)&s6, sizeof s6) != 0 || listen(g_listen6_fd, 128) != 0) {
+                    fprintf(stderr, "[ZH] tunnel: the IPv6 listener on port %u failed: %s (IPv4 stays up)\n", (unsigned)lport, strerror(errno));
+                    close(g_listen6_fd); g_listen6_fd = -1;
+                } else fprintf(stderr, "[ZH] tunnel: IPv6 listener on [::]:%u\n", (unsigned)lport);
+            }
         }
         fprintf(stderr, "[ZH] tunnel: %s -> peer %s -> dest %s\n", listen_s, peer_s, g_dest);
     } else {
@@ -1121,6 +1168,7 @@ void zh_tunnel_fill_fds(fd_set *rd, int *maxfd) {
         if (l->fd > *maxfd) *maxfd = l->fd;
     }
     if (g_listen_fd >= 0) { FD_SET(g_listen_fd, rd); if (g_listen_fd > *maxfd) *maxfd = g_listen_fd; }
+    if (g_listen6_fd >= 0) { FD_SET(g_listen6_fd, rd); if (g_listen6_fd > *maxfd) *maxfd = g_listen6_fd; }
     for (int i = 0; i < ZH_TUNNEL_MAX_STREAMS; i++) {
         if (!g_streams[i].in_use || g_streams[i].local_fd < 0) continue;
         if (!g_streams[i].established) continue;   /* readable until OPEN_ACK: polling it would spin the CPU */
@@ -1140,7 +1188,8 @@ void zh_tunnel_service(fd_set *rd) {
         tun_lane_t *l = &g_lanes[i];
         if (l->fd >= 0 && FD_ISSET(l->fd, rd)) { lane_read(l); lane_flush(l); }
     }
-    if (g_listen_fd >= 0 && FD_ISSET(g_listen_fd, rd)) accept_local();
+    if (g_listen_fd >= 0 && FD_ISSET(g_listen_fd, rd)) accept_local(g_listen_fd, 0);
+    if (g_listen6_fd >= 0 && FD_ISSET(g_listen6_fd, rd)) accept_local(g_listen6_fd, 1);
     for (int i = 0; i < ZH_TUNNEL_MAX_STREAMS; i++) {
         tun_stream_t *s = &g_streams[i];
         if (!s->in_use || s->local_fd < 0 || !FD_ISSET(s->local_fd, rd)) continue;

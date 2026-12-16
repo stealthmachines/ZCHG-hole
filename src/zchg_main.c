@@ -211,7 +211,8 @@ zchg_transport_server_t* zchg_server_create(zchg_config_t *cfg) {
     if (server->port == 0) {
         server->port = 8080;
     }
-    server->local_ip = inet_addr(cfg->local_node_ip);
+    server->local_ip = zh_key_from_text(cfg->local_node_ip);      /* IPv4 as itself, IPv6 as its key (zchg_transport.h) */
+    if (server->local_ip == 0) server->local_ip = inet_addr(cfg->local_node_ip);
     server->lattice.local_ip = server->local_ip;
     server->lattice.port = server->port;
     server->started_at = time(NULL);

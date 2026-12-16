@@ -27,7 +27,7 @@
 
 #include "zchg_core.h"
 
-#define ZH_VERSION        "0.05"
+#define ZH_VERSION        "0.06"
 #define ZH_MAX_UP         8
 #define ZH_MAX_ACL        32
 #define ZH_NAME_MAX       254          /* dotted name (<=253) + NUL */
@@ -190,6 +190,7 @@ typedef struct {
     uint32_t block_ip4;             /* network order, ZH_BLOCK_IP only */
     int      block_ip6_set; uint8_t block_ip6[16];
     int      privacy;               /* 0 full, 1 hide client, 2 hide domain, 3 no log */
+    int      aaaa_off;              /* ZH_AAAA=0: AAAA questions get an empty answer, so clients keep to IPv4 (a gateway that carries IPv4 only) */
     int      rate_limit;            /* queries / 60 s / client, 0 = off */
     int      open_resolver;
     zh_cidr_t acl[ZH_MAX_ACL];

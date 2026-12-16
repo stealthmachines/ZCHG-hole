@@ -1033,6 +1033,9 @@ static size_t handle_query(const uint8_t *q, size_t qlen, const qsrc_t *src, uin
             FIN(build_rcode_reply(q, &c, out, cap, 3, 0), ZH_ST_SPECIAL);
     }
 
+    /* ZH_AAAA=0: no IPv6 answers, so a client keeps to IPv4 and cannot reach around a gateway that carries IPv4 only. */
+    if (ZH.aaaa_off && c.qtype == 28) FIN(build_rcode_reply(q, &c, out, cap, 0, 0), ZH_ST_SPECIAL);
+
     /* --- blocking (per group) ------------------------------------------- */
     if (block_on && c.nlen > 0) {
         uint32_t f = zh_classify(c.name, c.nlen, c.group);

@@ -1,12 +1,12 @@
 <a href="https://zchg.org"><picture><source media="(prefers-color-scheme: dark)" srcset="web/zchg-logo-dark.png"><img alt="zCHG.org" src="web/zchg-logo-light.png" height="72"></picture></a>
 
-# ZCHG Sinkhole v0.05
+# ZCHG Sinkhole v0.06
 
 [zchg.org](https://zchg.org) · [Project forum thread](https://zchg.org/t/1271) · [GitHub](https://github.com/stealthmachines/ZCHG-hole/) · [Release notes](README-HOLE.md) · [Tests and benchmarks](RESULTS.md)
 
 A DNS sinkhole, DHCP server, and cluster, built as one C binary (the only outside library is OpenSSL, used for TLS and DNSSEC; the pipe, the onion circuits, the sealed links and the tunnel use none).
 
-**This is version 0.05** (`ZH_VERSION` in `include/zchg_hole.h`, shown in the dashboard header; source tag `redo-v41`). The release notes are in [README-HOLE.md](README-HOLE.md), the ledger of every tag in [VERSIONS.md](VERSIONS.md).
+**This is version 0.06** (`ZH_VERSION` in `include/zchg_hole.h`, shown in the dashboard header; source tag `redo-v42`). The release notes are in [README-HOLE.md](README-HOLE.md), the ledger of every tag in [VERSIONS.md](VERSIONS.md).
 
 It replaces a Pi-hole + Unbound + Tor + Avahi stack — usually four containers and
 four config surfaces — with a single daemon, a single environment file, and a
@@ -92,7 +92,7 @@ One page, served from the daemon itself, at `https://<node>:8443/admin` (self-si
 
 **Signing in.** Paste the admin token and press the button. The installer prints it; it is also the file `admin.token` in the data directory (`/var/lib/zchg-hole/admin.token`). The token is kept only for the browser session ("Sign out" forgets it). After too many wrong tries the node answers "too many attempts".
 
-**Header (always visible).** The zCHG.org logo (links to zchg.org); the daemon version (`v0.05`); a blocking indicator ("blocking ON" or "blocking OFF"); and three buttons: **Pause 5 min** turns blocking off for five minutes and then back on by itself; **Toggle** turns blocking on or off until you press it again; **Sign out**.
+**Header (always visible).** The zCHG.org logo (links to zchg.org); the daemon version (`v0.06`); a blocking indicator ("blocking ON" or "blocking OFF"); and three buttons: **Pause 5 min** turns blocking off for five minutes and then back on by itself; **Toggle** turns blocking on or off until you press it again; **Sign out**.
 
 **Left menu.** The seven tabs below, then links to zchg.org, the project forum, GitHub, the release notes and the tests and benchmarks.
 
@@ -156,12 +156,12 @@ The System tab lists every setting below, grouped as here, each with a **Save**.
 
 | Setting | Type | Default | Applies | What it does |
 |---|---|---|---|---|
-| `LN_LOCAL_NODE` | str | (empty) | restart | This node's own address in the cluster lattice (required). |
+| `LN_LOCAL_NODE` | str | (empty) | restart | This node's own address in the cluster lattice (required). IPv4 or IPv6. |
 | `LN_CLUSTER_SECRET` | str | (secret, never shown) | restart | Shared secret HMAC-authenticating every cluster frame (required, keep it out of logs). |
 | `LN_HTTP_PORT` | int | `8080` | restart | TCP port the cluster frame transport (gossip/sync/tunnel/HDGL-forward) listens on. |
-| `LN_BIND` | str | `0.0.0.0` | restart | Local address the cluster frame transport binds to. |
+| `LN_BIND` | str | (empty) | restart | Local address the cluster frame transport and the admin port bind to: an IPv4 or an IPv6 address, or empty for both (one IPv6 dual-stack socket). An IPv4 address means IPv4 only. |
 | `LN_SIMULATION` | bool | `0` | restart | Base transport simulation mode - leave off outside development. |
-| `ZH_PEERS` | str | (empty) | restart | Comma-separated sibling node addresses for gossip, list sync, the tunnel, and HDGL DNS-forwarding. |
+| `ZH_PEERS` | str | (empty) | restart | Comma-separated sibling node addresses (IPv4 or IPv6) for gossip, list sync, the tunnel, and HDGL DNS-forwarding. List an IPv6 peer on every node that should reach it: gossip carries 32-bit addresses and cannot introduce one. |
 | `ZH_PEER_PORT` | int | `8080` | restart | Port used to reach ZH_PEERS (defaults to LN_HTTP_PORT). |
 | `ZH_SYNC_INTERVAL` | int | `300` | at once | Seconds between automatic list-sync pushes to peers. |
 
@@ -177,6 +177,7 @@ The System tab lists every setting below, grouped as here, each with a **Save**.
 | `ZH_OPEN` | bool | `0` | at once | Answer any client, not just RFC1918/ACL-allowed ones. Do not expose to the open internet. |
 | `ZH_ALLOW_NETS` | str | `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,::1/128,fc00::/7,fe80::/10` | at once | CIDRs allowed to query this resolver. |
 | `ZH_RATE_LIMIT` | int | `1000` | at once | Max queries per client per 60s (0 disables the limit). |
+| `ZH_AAAA` | bool | `1` | at once | Answer AAAA (IPv6 address) questions. Off: every AAAA question gets an empty answer, so clients use IPv4 only; for a gateway whose exit carries IPv4 only. Local records still answer. |
 | `ZH_PRIVACY` | int | `0` | at once | Query-log redaction: 0 full, 1 hide client IP, 2 hide domain, 3 no log at all. |
 | `ZH_QUERY_LOG` | bool | `1` | at once | Persist the query-log ring to disk so it survives a restart. |
 
@@ -265,6 +266,7 @@ The System tab lists every setting below, grouped as here, each with a **Save**.
 | `ZH_TUNNEL` | bool | `0` | restart | Enable the TCP-over-cluster tunnel. |
 | `ZH_TUNNEL_LISTEN` | str | (empty) | restart | Local address:port the tunnel accepts connections on (the "home" side). |
 | `ZH_TUNNEL_TRANSPARENT` | bool | `0` | restart | Home node as the LAN's gateway: the firewall REDIRECTs every TCP connection to ZH_TUNNEL_LISTEN, its real destination is carried through the tunnel and dialed from the exit node, and only addresses this sinkhole answered for are opened. |
+| `ZH_TUNNEL_V6` | bool | `0` | restart | Gateway for IPv6 too: the tunnel also listens on `[::]` at the `ZH_TUNNEL_LISTEN` port, and the firewall redirects IPv6 TCP to it (`zchg-gateway.sh` with `V6=stack`). Only AAAA answers this sinkhole gave out are carried; the exit dials public IPv6 addresses only. Off: IPv6 from the LAN is blocked (`V6=block`). |
 | `ZH_CONVERGE` | bool | `0` | restart | Admit cluster peers by a converged state (a digest each node folds toward its peers, locked within Hamming 3), not by the address a frame comes from. |
 | `ZH_CONCEAL` | bool | `0` | restart | With ZH_CONVERGE: send the digest frame every ZH_CONCEAL_MS (250 ms) at one size (ZH_CONCEAL_BYTES, 1024) filled with keyed noise, so the link is never quiet on the wire. |
 | `ZH_ONION` | bool | `0` | restart | Run this node as an onion relay (layered keyed-mix circuits for your own mesh; not the Tor network). The relay key is derived from LN_CLUSTER_SECRET and this node's address unless you set ZH_ONION_KEY. |
@@ -296,6 +298,7 @@ These are read by the daemon but have no field on the System tab. Put them in `/
 | `ZH_RECOVER_NAME` | `zchg.org` | The name the safety net asks this node for after a change. |
 | `ZH_RECOVER_SECS` | `30` | Seconds to wait after a change before checking (3 to 600). |
 | `ZH_ITER_DEBUG` | off | Log why a root-hints resolution failed. |
+| `ZH_ITER_FAMILIES` | (probed) | `4`, `6` or `46`: which IP families the root-hints resolver uses, instead of probing for a route every 30 s. |
 | `ZH_TUNNEL_DEBUG` | `0` | Log each tunnel record (very verbose). |
 | `ZH_TUNNEL_PULL` | `0` | A node behind NAT polls its tunnel peer for frames instead of being dialled. |
 | `ZH_TUNNEL_NAT_PEERS` | (empty) | Comma-separated peers (at most 8) that sit behind NAT and poll this node. |
@@ -385,6 +388,24 @@ PIPE_GENOME=./peer.genome ./pipe_udp sink 0.0.0.0 9971 <sender-ip>     # receivi
 PIPE_GENOME=./peer.genome ./pipe_udp send <receiver-ip> 9971 1048576 json-log blocklist
 ```
 
+## IPv6
+
+What speaks IPv6 and what does not, from the code and the tests (the lab had no global IPv6, so real-internet IPv6 was not exercised; everything below ran on loopback and on private `fd00::` addresses).
+
+| Part | IPv6 |
+|---|---|
+| DNS to your devices | Yes: UDP and TCP on `::` and `0.0.0.0`, AAAA answers, local AAAA records, blocking of AAAA, IPv6 reverse lookups, IPv6 client groups. `ZH_AAAA=0` stops giving AAAA answers. |
+| Forwarding to an upstream (plain, DoT, DoH) | Yes, an IPv6 upstream is dialled directly. |
+| Recursive from the root hints (Recursive, DNSSEC, Standalone, Mesh) | Yes: the 13 root servers over IPv6 as well as IPv4, AAAA glue, IPv6 sockets. A node uses a family only if it has a route for it (checked every 30 s), so a v4-only, a v6-only and a dual-stack network all work. `ZH_ITER_FAMILIES=4`, `6` or `46` forces the choice. |
+| Cluster: peers, sync, gossip, HDGL DNS forwarding, tunnel peer, sealed links | Yes: `LN_LOCAL_NODE`, `ZH_PEERS`, `ZH_TUNNEL_PEER` and `ZH_TUNNEL_NAT_PEERS` take IPv6 addresses, and `LN_BIND` empty listens on both families. Inside, an IPv6 node is a 32-bit key in the 240/4 block (reserved space) made from its address, so the frame format did not change. Gossip carries 32-bit addresses, so it cannot introduce an IPv6 peer: list it in `ZH_PEERS` on each node that should reach it. |
+| Tunnel and exit | Yes, with `ZH_TUNNEL_V6=1` on the home node: the connection's real IPv6 destination (`IP6T_SO_ORIGINAL_DST`) goes through the tunnel, only if this sinkhole gave out that AAAA, and the exit dials public IPv6 (2000::/3, without documentation, 6to4 and Teredo space). |
+| DHCPv6 | Addresses only (IA_NA), no prefix delegation. |
+| Hybrid pipe, mDNS discovery, Tor circuits, DHCPv4 | IPv4 only. The pipe has not been tried with an IPv6 peer, and a Tor circuit refuses an IPv6 relay or resolver. |
+
+**Making everything go through this node's stack.** On a gateway, `scripts/zchg-gateway.sh` (see its header) redirects the LAN's TCP to the tunnel and drops everything else it would forward, IPv4 and IPv6. For IPv6 it has three modes: `V6=block` (default: nothing is forwarded over IPv6, and the sender is told at once with ICMPv6 address-unreachable, so an application falls back to IPv4 and through the tunnel instead of waiting), `V6=stack` (IPv6 TCP is redirected to the tunnel's IPv6 listener; set `ZH_TUNNEL_V6=1`), and `V6=off`. It also drops the IPv4 carriers of IPv6, 6in4, 6to4, ISATAP (protocol 41), Teredo (UDP 3544), AYIYA (UDP 5072) and GRE, with counters in `status`, so an app or OS cannot tunnel IPv6 around the node. `ZH_AAAA=0` is the DNS half: clients get no IPv6 addresses to try.
+
+**What it cannot do:** if the LAN's own router advertises IPv6 (router advertisements), a device can reach that router directly and nothing passes this node. Turn IPv6 off on that router, or have it stop advertising. An application that already has an IPv6 literal also bypasses DNS, which is why `block` is the default.
+
 ## Configuration
 
 Everything is an environment variable; see
@@ -446,15 +467,15 @@ start instead of serving traffic half-configured.
 
 ### Every file
 
-All 152 files of the source tree, by folder (the public release holds 151: it leaves out `tools/public-private-strings.txt`). "Engine" files are the ZCHG core (the v0.6 pure-C lattice, frames and transport the sinkhole sits on); "sinkhole" files are `zh_*`. The daemon's own version, `ZH_VERSION` in `include/zchg_hole.h`, is **0.05**; the "v0.6" in some engine file headers and in the Makefile is the engine's own version and is left as it was.
+All 153 files of the source tree, by folder (the public release holds 152: it leaves out `tools/public-private-strings.txt`). "Engine" files are the ZCHG core (the v0.6 pure-C lattice, frames and transport the sinkhole sits on); "sinkhole" files are `zh_*`. The daemon's own version, `ZH_VERSION` in `include/zchg_hole.h`, is **0.05**; the "v0.6" in some engine file headers and in the Makefile is the engine's own version and is left as it was.
 
 **Top level**
 
 | File | What it is |
 |---|---|
 | `README.md` | This file: what the program is, how to install and use it, every file, every dashboard tab and setting. |
-| `README-HOLE.md` | Release notes of the sinkhole, version by version (0.3, 0.4.0, 0.05), with what was verified live and what was not. |
-| `VERSIONS.md` | The ledger of every tagged version (living-v0 to redo-v41): what each added, its wire costs, and how the tags map to release versions. |
+| `README-HOLE.md` | Release notes of the sinkhole, version by version (0.3, 0.4.0, 0.05, 0.06), with what was verified live and what was not. |
+| `VERSIONS.md` | The ledger of every tagged version (living-v0 to redo-v42): what each added, its wire costs, and how the tags map to release versions. |
 | `PRESETS.md` | Every preset, wire option and daemon switch on the dashboard's colour wheel, with its version, use and verdict. |
 | `RESULTS.md` | Test and benchmark results with the commands that reproduce them. |
 | `BENCHMARK.md` | A batch benchmark of every tagged version of the codecs, run on one machine. |
@@ -594,6 +615,7 @@ All 152 files of the source tree, by folder (the public release holds 151: it le
 | `deploy/zchg-hole.env.example` | The commented example of `/etc/zchg-hole.env`. |
 | `deploy/zchg-hole.service` | The systemd unit (selftest before start, restart on failure, hardening). |
 | `scripts/zchg-force-dns.sh` | Optional firewall rules that force LAN DNS to this node and block resolver bypass. |
+| `scripts/zchg-gateway.sh` | Makes this node the LAN's gateway for the tunnel and keeps everything else from leaving, IPv4 and IPv6: redirects LAN TCP to the tunnel listener, drops 6in4, 6to4, ISATAP, Teredo, AYIYA and GRE, and blocks or redirects IPv6 (`V6=block`, `stack` or `off`). |
 | `scripts/zchg-gravity` | Downloads the adlists named in `adlists.txt`. |
 | `web/dashboard.html` | The dashboard's source: one page, no external assets. |
 | `web/zchg-logo-light.png`, `web/zchg-logo-dark.png` | The logo for light and dark pages. |

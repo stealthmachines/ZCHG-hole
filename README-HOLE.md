@@ -268,6 +268,16 @@ The foresight check's dud rules each have a fix now (`repair_state`, C), `/api/p
 ## Gentle recovery and the installer (redo-v38)
 A changed setting is on trial: the env file as it was is kept as `env.good` in the data directory, and about `ZH_RECOVER_SECS` (30) seconds after the last change the node asks its own DNS port for `ZH_RECOVER_NAME` (`zchg.org`). An answer keeps the new configuration as the last known good one; four failed tries put the old one back and exit with status 75 so the service manager restarts it. A start that finds a change still on trial counts itself, and the fourth start without a confirmation puts the old configuration back. Fresh installs take their first answered probe as the baseline. It is per node and local, so one bad change cannot spread. `tests/test_recover.sh` walks the cases: baseline, confirm, revert, crash loop, manual restore. `install.sh` installs, joins, peers, reports and removes, with no packages and no downloads.
 
+## 0.06 (redo-v42, 2026-12-16): IPv6
+
+- **IPv6 across the board**, and a way to keep IPv6 from going around the node. See the README, "IPv6".
+  - The root-hints resolver uses the 13 root servers over IPv6 as well as IPv4, takes AAAA glue, and uses a family only if this node has a route for it (`ZH_ITER_FAMILIES` forces the choice). New IPv6 case in `tests/test_iter.c`.
+  - The tunnel and exit carry IPv6 destinations (`ZH_TUNNEL_V6=1` on the home node). New IPv6 phase in `tests/test_exit.py`: 30,000 bytes through the exit over IPv6 and back exact, an IPv6 address the sinkhole never answered for refused.
+  - Cluster peers, sync, HDGL DNS forwarding, sealed links and the tunnel peer take IPv6 addresses (an IPv6 node is a 32-bit key in the 240/4 block inside, so the frame format is unchanged); the cluster listener is dual stack when `LN_BIND` is empty. Run on two lab nodes with `fd00::` addresses: a query forwarded between them over IPv6 resolved, plain and sealed, and failed when the peer was stopped.
+  - `ZH_AAAA=0` gives no IPv6 answers. `scripts/zchg-gateway.sh` redirects LAN TCP to the tunnel and drops everything else, including 6in4, 6to4, ISATAP, Teredo, AYIYA and GRE, with IPv6 blocked (`V6=block`), redirected (`V6=stack`) or left alone (`V6=off`). Loads on a test gateway in all three modes; it was not run against a real LAN's IPv6 traffic.
+  - Not IPv6: the hybrid pipe, mDNS discovery, Tor circuits and DHCPv4. Gossip cannot introduce an IPv6 peer.
+  - `LN_BIND` default is now empty (both families); it was `0.0.0.0` in the registry.
+
 ## 0.05 (redo-v39 to redo-v41, 2026-12-16)
 
 - **Version** 0.4.0 to 0.05 (`ZH_VERSION`, shown in the dashboard header). The presets, the wheel, the safety net and the tunnel fixes below are what changed since the 0.4.0 notes above.

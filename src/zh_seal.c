@@ -96,12 +96,13 @@ static int start_relay(int net, int loc, const uint8_t key[16], int is_client) {
 }
 
 int zh_seal_dial(uint32_t peer_ip, uint32_t local_ip) {
-    int net = socket(AF_INET, SOCK_STREAM, 0); if (net < 0) return -1;
+    struct sockaddr_storage a; socklen_t al;
+    if (zh_key_sockaddr(peer_ip, (uint16_t)g_port, &a, &al) != 0) return -1;
+    int net = socket(a.ss_family, SOCK_STREAM, 0); if (net < 0) return -1;
     struct timeval to = { 1, 500000 }; setsockopt(net, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to); setsockopt(net, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof to);
     int one = 1; setsockopt(net, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    if (local_ip) { struct sockaddr_in src = { .sin_family = AF_INET, .sin_addr.s_addr = local_ip }; (void)bind(net, (struct sockaddr *)&src, sizeof src); }
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)g_port), .sin_addr.s_addr = peer_ip };
-    if (connect(net, (struct sockaddr *)&a, sizeof a) != 0) { close(net); return -1; }
+    if (local_ip) { struct sockaddr_storage src; socklen_t sl; if (zh_key_sockaddr(local_ip, 0, &src, &sl) == 0 && src.ss_family == a.ss_family) (void)bind(net, (struct sockaddr *)&src, sl); }
+    if (connect(net, (struct sockaddr *)&a, al) != 0) { close(net); return -1; }
     uint8_t hc[16], hs[16];
     if (!random_bytes(hc, 16) || write_all(net, hc, 16) != 0 || read_exact(net, hs, 16) != 0) { close(net); return -1; }
     uint8_t key[16]; session_key(hc, hs, key);
@@ -122,11 +123,12 @@ static void *accept_main(void *arg) {
         uint8_t hc[16], hs[16];
         if (atomic_load(&g_conns) >= SEAL_MAXCONN || read_exact(net, hc, 16) != 0 || !random_bytes(hs, 16) || write_all(net, hs, 16) != 0) { close(net); continue; }
         uint8_t key[16]; session_key(hc, hs, key);
-        int loc = socket(AF_INET, SOCK_STREAM, 0);
-        struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(ZH.srv->port), .sin_addr.s_addr = ZH.srv->local_ip ? ZH.srv->local_ip : htonl(INADDR_LOOPBACK) };
-        if (loc >= 0 && ZH.srv->local_ip) { struct sockaddr_in src = { .sin_family = AF_INET, .sin_addr.s_addr = ZH.srv->local_ip }; (void)bind(loc, (struct sockaddr *)&src, sizeof src); }   /* the relay hop starts from the node's own address */
+        struct sockaddr_storage a; socklen_t al;
+        if (zh_key_sockaddr(ZH.srv->local_ip ? ZH.srv->local_ip : htonl(INADDR_LOOPBACK), ZH.srv->port, &a, &al) != 0) { close(net); continue; }
+        int loc = socket(a.ss_family, SOCK_STREAM, 0);
+        if (loc >= 0 && ZH.srv->local_ip) { struct sockaddr_storage src; socklen_t sl; if (zh_key_sockaddr(ZH.srv->local_ip, 0, &src, &sl) == 0 && src.ss_family == a.ss_family) (void)bind(loc, (struct sockaddr *)&src, sl); }   /* the relay hop starts from the node's own address */
         if (loc >= 0) { struct timeval ct = { 3, 0 }; setsockopt(loc, SOL_SOCKET, SO_SNDTIMEO, &ct, sizeof ct); }   /* a blocked local hop must not stall the accept loop */
-        if (loc < 0 || connect(loc, (struct sockaddr *)&a, sizeof a) != 0) { if (loc >= 0) close(loc); close(net); continue; }
+        if (loc < 0 || connect(loc, (struct sockaddr *)&a, al) != 0) { if (loc >= 0) close(loc); close(net); continue; }
         struct timeval none = { 0, 0 }; setsockopt(net, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none); setsockopt(net, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none); setsockopt(loc, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none);
         setsockopt(loc, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         if (start_relay(net, loc, key, 0) != 0) { close(net); close(loc); continue; }
@@ -136,10 +138,11 @@ static void *accept_main(void *arg) {
 }
 int zh_seal_start(void) {
     if (!zh_seal_enabled()) return 0;
-    int lfd = socket(AF_INET, SOCK_STREAM, 0); if (lfd < 0) return -1;
+    struct sockaddr_storage a; socklen_t al;
+    if (zh_key_sockaddr(ZH.srv->local_ip ? ZH.srv->local_ip : htonl(INADDR_ANY), (uint16_t)g_port, &a, &al) != 0) return -1;
+    int lfd = socket(a.ss_family, SOCK_STREAM, 0); if (lfd < 0) return -1;
     int one = 1; setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)g_port), .sin_addr.s_addr = ZH.srv->local_ip ? ZH.srv->local_ip : htonl(INADDR_ANY) };
-    if (bind(lfd, (struct sockaddr *)&a, sizeof a) != 0 || listen(lfd, 64) != 0) { fprintf(stderr, "[ZH] seal: cannot listen on port %d: %s\n", g_port, strerror(errno)); close(lfd); return -1; }
+    if (bind(lfd, (struct sockaddr *)&a, al) != 0 || listen(lfd, 64) != 0) { fprintf(stderr, "[ZH] seal: cannot listen on port %d: %s\n", g_port, strerror(errno)); close(lfd); return -1; }
     pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&t, &at, accept_main, (void *)(intptr_t)lfd) != 0) { close(lfd); return -1; }
     fprintf(stderr, "[ZH] seal: links between nodes are sealed (port %d); no HTTP is sent between nodes\n", g_port);

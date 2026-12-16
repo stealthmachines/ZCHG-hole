@@ -474,14 +474,7 @@ static void zchg_http_append_body(char *body, size_t body_cap, size_t *body_len,
 }
 
 static void zchg_http_ip_to_text(uint32_t ip_addr, char *out, size_t out_len) {
-    struct in_addr addr;
-    addr.s_addr = ip_addr;
-    const char *text = inet_ntoa(addr);
-    if (!text) {
-        snprintf(out, out_len, "0.0.0.0");
-        return;
-    }
-    snprintf(out, out_len, "%s", text);
+    zh_key_text(ip_addr, out, out_len);
 }
 
 static int zchg_http_peer_ip_from_fd(int fd, uint32_t *out_ip) {
@@ -489,7 +482,7 @@ static int zchg_http_peer_ip_from_fd(int fd, uint32_t *out_ip) {
         return -1;
     }
 
-    struct sockaddr_in peer_addr;
+    struct sockaddr_storage peer_addr;
     socklen_t peer_len = sizeof(peer_addr);
     memset(&peer_addr, 0, sizeof(peer_addr));
 
@@ -497,11 +490,12 @@ static int zchg_http_peer_ip_from_fd(int fd, uint32_t *out_ip) {
         return -1;
     }
 
-    if (peer_addr.sin_family != AF_INET) {
+    uint32_t key = zh_key_from_sockaddr((struct sockaddr *)&peer_addr);      /* IPv4, or ::ffff:a.b.c.d, as itself; IPv6 as its key */
+    if (key == 0) {
         return -1;
     }
 
-    *out_ip = peer_addr.sin_addr.s_addr;
+    *out_ip = key;
     return 0;
 }
 
@@ -1084,11 +1078,31 @@ int zchg_server_listen(zchg_transport_server_t *server, zchg_event_loop_t *loop)
         return -1;
     }
 
-    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    /* LN_BIND: an IPv4 address (IPv4 only, as before), an IPv6 address, or unset: both families on one socket ([::], dual stack; IPv4 only if this host has no IPv6). */
+    struct sockaddr_storage la; socklen_t la_len = 0; int la_dual = 0;
+    memset(&la, 0, sizeof la);
+    {
+        const char *bind_env = getenv("LN_BIND");
+        struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&la; struct sockaddr_in *a4 = (struct sockaddr_in *)&la;
+        if (bind_env && *bind_env) {
+            if (inet_pton(AF_INET, bind_env, &a4->sin_addr) == 1) { a4->sin_family = AF_INET; a4->sin_port = htons(server->port); la_len = sizeof *a4; }
+            else if (inet_pton(AF_INET6, bind_env, &a6->sin6_addr) == 1) { a6->sin6_family = AF_INET6; a6->sin6_port = htons(server->port); la_len = sizeof *a6; }
+            else { fprintf(stderr, "bad LN_BIND '%s'\n", bind_env); return -1; }
+        } else {
+            a6->sin6_family = AF_INET6; a6->sin6_port = htons(server->port); a6->sin6_addr = in6addr_any; la_len = sizeof *a6; la_dual = 1;
+        }
+    }
+    int listen_fd = socket(la.ss_family, SOCK_STREAM, 0);
+    if (listen_fd < 0 && la_dual) {            /* no IPv6 on this host: IPv4 only */
+        struct sockaddr_in *a4 = (struct sockaddr_in *)&la; memset(&la, 0, sizeof la);
+        a4->sin_family = AF_INET; a4->sin_port = htons(server->port); a4->sin_addr.s_addr = htonl(INADDR_ANY); la_len = sizeof *a4; la_dual = 0;
+        listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    }
     if (listen_fd < 0) {
         perror("socket");
         return -1;
     }
+    if (la.ss_family == AF_INET6) { int v6only = la_dual ? 0 : 1; (void)setsockopt(listen_fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only); }
 
     int reuse = 1;
     (void)setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
@@ -1102,21 +1116,7 @@ int zchg_server_listen(zchg_transport_server_t *server, zchg_event_loop_t *loop)
         return -1;
     }
 
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(server->port);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    {
-        const char *bind_env = getenv("LN_BIND");      /* e.g. 127.0.0.1 or the LAN address */
-        if (bind_env && *bind_env && inet_pton(AF_INET, bind_env, &addr.sin_addr) != 1) {
-            fprintf(stderr, "bad LN_BIND '%s'\n", bind_env);
-            close(listen_fd);
-            return -1;
-        }
-    }
-
-    if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    if (bind(listen_fd, (struct sockaddr *)&la, la_len) != 0) {
         perror("bind");
         close(listen_fd);
         return -1;
@@ -1151,7 +1151,7 @@ int zchg_server_accept_connection(zchg_transport_server_t *server, int client_fd
 
 static int zchg_http_accept_clients(struct zchg_event_loop *loop) {
     while (1) {
-        struct sockaddr_in client_addr;
+        struct sockaddr_storage client_addr;
         socklen_t client_len = sizeof(client_addr);
         int client_fd = accept(loop->server->listen_fd, (struct sockaddr *)&client_addr, &client_len);
         if (client_fd < 0) {

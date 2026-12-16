@@ -49,7 +49,7 @@ static void write_marker(const char *marker, int boots, int links) { if (links =
 
 #include "zchg_transport.h"
 static int link_ok(const char *ip) {
-    struct in_addr ia; if (inet_pton(AF_INET, ip, &ia) != 1) return 0;
+    struct in_addr ia; ia.s_addr = zh_key_from_text(ip); if (ia.s_addr == 0) return 0;
     const char *hp = getenv("LN_HTTP_PORT"); int fd = zchg_transport_socket_connect(ia.s_addr, (uint16_t)((hp && *hp) ? atoi(hp) : 8080), 0); if (fd < 0) return 0;
     int ok = 1;
     if (!zh_seal_enabled()) { const char rq[] = "GET / HTTP/1.0\r\n\r\n"; char b[8] = ""; ok = 0; struct timeval to = { 2, 0 }; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);

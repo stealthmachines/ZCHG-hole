@@ -5,6 +5,7 @@ Runs inside its own network namespace (unshare -Urn: no real root, nothing on th
   1. before the sinkhole has answered for 203.0.113.5, a connection to it is refused (a hardcoded address gets nowhere)
   2. after the sinkhole answered for a name -> 203.0.113.5: the connection works, bytes exact both ways, and the target saw the EXIT node, not the client
   3. an address the sinkhole never answered for stays refused even though it is the same network
+  11. IPv6 (ZH_TUNNEL_V6=1): the same three, for a 2606:4700:4700::/48 address given out as an AAAA record, through the [::] listener
 """
 import re, os, sys, subprocess, time, tempfile, shutil, socket, struct, threading, hashlib, random
 DAEMON = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./bin/zchg_daemon")
@@ -20,7 +21,10 @@ def sh(*a):
     if r.returncode: print("FAILED:", " ".join(a), r.stderr.strip()); raise SystemExit(2)
 sh("ip", "link", "set", "lo", "up")
 for a in ("203.0.113.5", "203.0.113.6"): sh("ip", "addr", "add", a + "/32", "dev", "lo")
+for a in ("2606:4700:4700::5", "2606:4700:4700::6", "fd00::77"): sh("ip", "addr", "add", a + "/128", "dev", "lo", "nodad")
 CLIENT = "127.0.0.77"; TUNPORT = 27499
+CLIENT6 = "fd00::77"
+sh("ip6tables", "-t", "nat", "-A", "OUTPUT", "-p", "tcp", "-s", CLIENT6, "-d", "2606:4700:4700::/48", "-j", "REDIRECT", "--to-ports", str(TUNPORT))
 sh("iptables", "-t", "nat", "-A", "OUTPUT", "-p", "tcp", "-s", CLIENT, "-d", "203.0.113.0/24", "-j", "REDIRECT", "--to-ports", str(TUNPORT))
 if os.environ.get("ZH_CONVERGE_TEST"):      # home reaches the exit from an address it does not claim (a NAT): the exit must admit it by the lock, not by the address
     sh("iptables", "-t", "nat", "-A", "POSTROUTING", "-p", "tcp", "-s", "127.0.0.37", "-d", "127.0.0.38", "-j", "SNAT", "--to-source", "127.0.0.55")
@@ -41,8 +45,8 @@ def echo(ls):
             c.close()
         threading.Thread(target=h, args=(c,), daemon=True).start()
 EPORT = 27480
-for a in ("203.0.113.5", "203.0.113.6"):
-    ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ls.bind((a, EPORT)); ls.listen(8); threading.Thread(target=echo, args=(ls,), daemon=True).start()
+for a in ("203.0.113.5", "203.0.113.6", "2606:4700:4700::5", "2606:4700:4700::6"):
+    ls = socket.socket(socket.AF_INET6 if ":" in a else socket.AF_INET); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ls.bind((a, EPORT)); ls.listen(8); threading.Thread(target=echo, args=(ls,), daemon=True).start()
 
 up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); up.bind(("127.0.0.1", 0)); UPPORT = up.getsockname()[1]    # the fake "upstream": every name is 203.0.113.5
 def fake_up():
@@ -52,7 +56,10 @@ def fake_up():
         i = 12
         while q[i]: i += q[i] + 1
         i += 5
-        r = q[:2] + b"\x81\x80" + q[4:6] + b"\x00\x01\x00\x00\x00\x00" + q[12:i] + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x01\x2c\x00\x04" + socket.inet_aton("203.0.113.5")
+        if q[i - 4:i - 2] == b"\x00\x1c":      # AAAA: 2606:4700:4700::5
+            r = q[:2] + b"\x81\x80" + q[4:6] + b"\x00\x01\x00\x00\x00\x00" + q[12:i] + b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x01\x2c\x00\x10" + socket.inet_pton(socket.AF_INET6, "2606:4700:4700::5")
+        else:
+            r = q[:2] + b"\x81\x80" + q[4:6] + b"\x00\x01\x00\x00\x00\x00" + q[12:i] + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x01\x2c\x00\x04" + socket.inet_aton("203.0.113.5")
         up.sendto(r, a)
 threading.Thread(target=fake_up, daemon=True).start()
 
@@ -81,13 +88,14 @@ def start(ip, http, dns, peer, extra):
     if os.environ.get("ZH_CONVERGE_TEST"): env.update(ZH_CONVERGE="1", ZH_CONCEAL="1", ZH_CONCEAL_MS="100", ZH_CONCEAL_BYTES="900")
     p = subprocess.Popen([DAEMON], env=env, stdout=open(d + "/o", "w"), stderr=open(d + "/e", "w")); nodes.append((p, d))
 
-def ask(name):
+def ask(name, qt=1):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5)
-    q = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(l)]) + l.encode() for l in name.split(".")) + b"\x00\x00\x01\x00\x01"
+    q = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(l)]) + l.encode() for l in name.split(".")) + b"\x00" + struct.pack(">HH", qt, 1)
     s.sendto(q, ("127.0.0.37", 27402)); r = s.recv(1500); s.close(); return r
 
 def through(dst, data, wait=15):
-    s = socket.socket(); s.bind((CLIENT, 0)); s.settimeout(wait)
+    v6 = ":" in dst
+    s = socket.socket(socket.AF_INET6 if v6 else socket.AF_INET); s.bind(((CLIENT6 if v6 else CLIENT, 0))); s.settimeout(wait)
     try: s.connect((dst, EPORT))
     except OSError: return None
     out = bytearray()
@@ -105,7 +113,7 @@ def through(dst, data, wait=15):
 
 try:
     start("127.0.0.38", 27401, 27412, "127.0.0.37", {"ZH_TUNNEL_EXIT": "1", "ZH_HDGL_UPSTREAM": "1", **({} if os.environ.get("ZH_CONVERGE_TEST") else {"ZH_TUNNEL_NAT_PEERS": "127.0.0.37"})})
-    start("127.0.0.37", 27401, 27402, "127.0.0.38", {"ZH_TUNNEL_LISTEN": "127.0.0.1:%d" % TUNPORT, "ZH_TUNNEL_PEER": "127.0.0.38", "ZH_TUNNEL_TRANSPARENT": "1", "ZH_TUNNEL_PULL": "1", "ZH_UPSTREAMS": "hdgl://127.0.0.38", "ZH_ITERATIVE": "0"})
+    start("127.0.0.37", 27401, 27402, "127.0.0.38", {"ZH_TUNNEL_LISTEN": "127.0.0.1:%d" % TUNPORT, "ZH_TUNNEL_PEER": "127.0.0.38", "ZH_TUNNEL_TRANSPARENT": "1", "ZH_TUNNEL_V6": "1", "ZH_TUNNEL_PULL": "1", "ZH_UPSTREAMS": "hdgl://127.0.0.38", "ZH_ITERATIVE": "0"})
     time.sleep(1.5)
     if os.environ.get("ZH_CONVERGE_TEST"):
         t0 = time.time()
@@ -152,6 +160,19 @@ try:
     check("5. 20 connections torn down in the middle: a new one still works (%.1f s)" % (time.time() - t0), ok5)
     ok6 = all(through("203.0.113.5", probe, wait=10) == probe for _ in range(5))
     check("6. and the next five too", ok6)
+    n = len(seen_from)
+    got = through("2606:4700:4700::5", b"z" * 128, wait=4)
+    check("11. IPv6: no AAAA given out yet: the connection to 2606:4700:4700::5 gets nothing through (%r)" % (got,), not got and len(seen_from) == n)
+    r = ask("v6.example.test", 28)
+    check("    the sinkhole answered the AAAA 2606:4700:4700::5", r[3] & 15 == 0 and socket.inet_pton(socket.AF_INET6, "2606:4700:4700::5") in r)
+    time.sleep(0.3)
+    v6data = data[:30000]
+    t0 = time.time(); got = through("2606:4700:4700::5", v6data)
+    check("    after the answer: %d bytes through the exit over IPv6 and back exact (%.2f s)" % (len(v6data), time.time() - t0), got is not None and hashlib.sha256(got).digest() == hashlib.sha256(v6data).digest())
+    check("    the target saw the exit node, not the client (%s)" % seen_from[n:], len(seen_from) > n and CLIENT6 not in seen_from[n:])
+    n = len(seen_from)
+    got = through("2606:4700:4700::6", b"w" * 128, wait=4)
+    check("    2606:4700:4700::6, never answered for: refused (%r)" % (got,), not got and len(seen_from) == n)
     if os.environ.get("ZH_SEAL_TEST"):
         check("10. sealed links: %d packets (%d bytes) on the seal port, %d on the HTTP port, %d with readable HTTP" % (seen["seal"], seen["bytes"], seen["http"], seen["readable"]), seen["seal"] > 50 and seen["http"] == 0 and seen["readable"] == 0)
     if os.environ.get("ZH_CONVERGE_TEST"):

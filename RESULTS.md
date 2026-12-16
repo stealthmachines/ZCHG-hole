@@ -183,6 +183,21 @@ Every preset that restarts was answering again after about 5 s. **What this show
 
 Every message arrived whole and in order in every case. The wave stealth carrier (`tools/static_bench`) carries about 0.75 to 1.75 bits per 256-byte frame (the wire is 1,170 to 2,731 times the data) with 0 to 4.7% wrong bits. **Not measured now:** the order-free, fast-ring, slot, wave-pipe and atom-stealth options (no harness runs today; the numbers on the wheel are from the version that introduced each), the admin-TLS and closed-resolver switches, and the genome kept between sessions.
 
+## 7. IPv6 (0.06, redo-v42, 2026-12-16)
+
+None of the lab nodes has global IPv6, so everything here ran on loopback, in private network namespaces, and on private `fd00::` addresses between the test containers. Real-internet IPv6 was not exercised.
+
+| Test | Result |
+|---|---|
+| Root-hints resolver over IPv6 (`tests/test_iter.c`): start at `::1`, follow a referral with AAAA glue to the fake authoritative server | resolved, 5.6.7.8 |
+| Tunnel and exit over IPv6 (`tests/test_exit.py`, phase 11): AAAA given out by the sinkhole, redirected with ip6tables, carried to the exit, dialled from there | 30,000 bytes out and back exact; before the AAAA was given out, and for an address never given out, nothing got through; the target saw the exit, not the client |
+| Cluster over IPv6 on two lab nodes (102, 103), `fd00:78::2` and `fd00:78::3`: the second node's only upstream is `hdgl://fd00:78::2` | three names resolved; with the first node stopped, a new name failed (SERVFAIL), so the path was the IPv6 one; the same with `ZH_SEAL=1` (sealed link on `[fd00:78::3]:9912`) resolved |
+| Gateway script on the test gateway, IPv6 from the LAN client (103) to a server outside, through the gateway | no rules: connected in under 0.01 s; `V6=block`: refused in 1.05 s (host unreachable); `V6=stack`: refused, but the test address is private so it was not redirected, which is by design |
+| IPv6-in-IPv4 (protocol 41) from the client out through the gateway | 2 packets dropped, counted |
+| Whole test suite in a private namespace | all suites pass except `switching to iterative mode flushes the cache`, which fails the same way on the 0.05 build in a namespace with no route out (the resolver falls back to the forwarder at once there, where the test expects it to time out) |
+
+Not measured: IPv6 throughput, a real LAN that advertises IPv6, the tunnel with a public IPv6 destination on the internet, mDNS, the pipe and Tor circuits over IPv6 (they are IPv4 only).
+
 ## Not measured
 
 - Real recursive or forwarding lookups to the internet (no traffic left the three nodes), and DNSSEC validation latency.

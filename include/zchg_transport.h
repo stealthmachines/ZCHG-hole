@@ -12,6 +12,15 @@
 #define zchg_TRANSPORT_H
 
 #include "zchg_core.h"
+#include <sys/socket.h>
+
+/* A node's address as the cluster code carries it: 32 bits. An IPv4 node is its own address. An IPv6 node is a key in the 240/4 block (reserved space nothing
+ * uses) made from the address alike on every node, so a frame's source and a peer list agree. A peer is reached by its real address (zh_key_sockaddr). */
+int      zh_key_is6(uint32_t key);
+uint32_t zh_key_from_text(const char *text);                       /* 0 if it does not parse (or the key table is full) */
+uint32_t zh_key_from_sockaddr(const struct sockaddr *sa);          /* a peer connection's address; ::ffff:a.b.c.d is IPv4 */
+int      zh_key_sockaddr(uint32_t key, uint16_t port, struct sockaddr_storage *ss, socklen_t *sl);   /* 0 ok */
+void     zh_key_text(uint32_t key, char *buf, size_t cap);
 
 /* ============================================================================
  * Async Event Loop (libuv-style abstraction)

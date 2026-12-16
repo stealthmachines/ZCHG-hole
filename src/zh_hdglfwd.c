@@ -117,7 +117,7 @@ int zh_hdglfwd_pending(void) {
 
 int zh_hdglfwd_exchange(const zh_upstream_t *up, const uint8_t *q, size_t qlen,
                         uint8_t *out, size_t cap, int timeout_ms) {
-    if (!ZH.srv || up->addr.fam != 4 || qlen == 0 || qlen > HDGLFWD_MSG_MAX) return -1;
+    if (!ZH.srv || (up->addr.fam != 4 && up->addr.fam != 6) || qlen == 0 || qlen > HDGLFWD_MSG_MAX) return -1;
 
     int idx = -1;
     uint64_t corr_id = rand_corr_id();
@@ -135,7 +135,7 @@ int zh_hdglfwd_exchange(const zh_upstream_t *up, const uint8_t *q, size_t qlen,
     if (idx < 0) return -1;     /* too many forwarded queries in flight at once */
 
     uint32_t peer_ip;
-    memcpy(&peer_ip, up->addr.b, 4);
+    { char at[64]; zh_addr_str(&up->addr, at, sizeof at); peer_ip = zh_key_from_text(at); if (peer_ip == 0) return -1; }   /* IPv4 as itself, IPv6 as its key */
     send_hdglfwd_frame(peer_ip, corr_id, HFW_REQUEST, q, qlen);
     /* A failed send above still falls through to the timed wait rather than
      * returning early: zchg_client_send_frame's pooled connection may report

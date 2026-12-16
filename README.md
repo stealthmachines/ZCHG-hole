@@ -28,7 +28,7 @@ There are three kinds of number, and they are not the same thing:
 - **Daemon version** (`ZH_VERSION` in `include/zchg_hole.h`, the "Daemon" column): what the daemon reports. It is 0.2.0, 0.3.0 or 0.4.0 in these zips. It is not bumped for every zip, so many zips share one daemon version.
 - **Release version** (0.05, 0.06): the numbered releases on the `v0.05` and `v0.06` branches. They come after redo-v41 (0.05, tag redo-v41) and redo-v42 (0.06), and are not in this branch.
 
-**Layout of this branch:** `zipped/` holds the zips exactly as listed below, `raw/` holds each one unpacked into its own folder of the same name (so you can read a version without unzipping it), and `patches/` holds the two patch files. Folders in `raw/` are copies of the zip contents; where two zips are the same, so are their folders.
+**Layout of this branch:** `zipped/` holds the zips exactly as listed below, `raw/` holds each one unpacked into its own folder of the same name (so you can read a version without unzipping it), and `patches/` holds the two patch files. Folders in `raw/` are copies of the zip contents; where two zips are the same, so are their folders. The one exception: the prebuilt program (`bin/zchg_daemon` and its checksum) in the three `zchg-hole-public` zips is left out of `raw/` and exists only inside the zip.
 
 Where two zips hold exactly the same files, the table says so. "Files" counts the files inside the zip (some zips are a whole tree, some a single change).
 

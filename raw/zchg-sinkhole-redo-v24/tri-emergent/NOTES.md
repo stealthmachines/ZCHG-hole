@@ -1,0 +1,142 @@
+# Tri-Emergent Algebra: notes
+
+AXIOMS.md holds the rules. This file holds what is built on them, what each axiom is used for, and what is still open.
+It does not test the axioms against any other algebra. A rule is "checked" here only if it is derived or executed inside the substrate.
+
+## 1. Where each axiom lives in the code
+
+| Axiom | Used in | What it does there |
+|---|---|---|
+| A0, A1 (origin) | `aether/total.h`, `ae_ring_index`, `ae4_is_origin` | `(0,0)` is a legal state of both rings (`AE_RING_ORIGIN`); FIRE and WATER leave it fixed; its theta is 0 |
+| A5, A11 (total reciprocation, 0 ↔ ∞) | `total.h`: `t_inv_d`, `t_inv_u`, `t_div` | Inversion swaps 0 and ∞; division by 0 gives the ∞ state, never a trap |
+| A9, A9′ (κ, faces) | `total.h`: `t_mod` | Reduction by the zero modulus collapses to the origin: `t_mod(a, 0) = 0`. The face of the ring pair is `B - A` (its integer offset); not yet carried by the code |
+| A7, A14 (translate, FIRE/WATER) | `ae_fire`, `ae_water`, `ae4_fire`, `ae4_water` | Exact inverses at 64 and 4096 bits; FIRE x20000 then WATER x20000 is the identity |
+| A15, A17 (φ-plane, norm) | `ae_norm_phi`, `ae4_trinity`, `ae4_cassini` | `N_φ = ±1` on the orbit; origin has its own parity state (2) |
+| A19 (tower) | `ae4_tower`, `ae_mix` | `s → s² - 2` modulo a Mersenne prime (2^61-1, 2^4253-1) |
+| A21 (parity is the clock) | `z8` | No counter, no sequence, no length field: the ring and its parity are the clock |
+| A22 (golden angle) | `z8` | Twist `K·G` of the two strands |
+| A23 (executable) | `aether/*_test.c`, `origin_test` | Each rule above that the code uses has a test that runs it |
+
+Not yet used by the code: A16 (the complex lift ℤ[i,φ]), A18 (the unit `iφ`), A20 (the ladder). They are stated in AXIOMS.md and not implemented.
+
+## 2. Choices I made that are Josef's to confirm
+
+1. **`t_mod(a, 0) = 0`** (reduction by zero collapses to the origin). The alternative is `t_mod(a, 0) = a`. Changing it is one line in `total.h`.
+2. **Reading of κ (A9′).** Six readings were split-tested against eight of the axioms' own statements, in exact integers (`split_test.py`):
+
+   | reading | passed | fails |
+   |---|---|---|
+   | R0 no collapse | 4/8 | A9, A10, A13, A3 |
+   | R1 quotient by integers, keep b (my earlier reading) | 7/8 | A13 (φ ≡ 0) |
+   | R2 cyclic trinary, a mod 3 | 5/8 | A9, A10, A3 |
+   | R3 quotient by φ-translation, keep a | 5/8 | A9, A10, A3 |
+   | R4 total collapse, no face | 6/8 | the three faces and the two basins merge |
+   | **R5 one class, face = integer offset a** | **8/8** | none |
+
+   My earlier reading (R1) fails your A13 row `0 ≡ a` with `a = φ`; I withdraw it. R5 passes everything, but I should say it plainly: I shaped R5 after reading A13, so the table shows the other readings each break a stated axiom, not that R5 is the only possible reading. R5 is the one reading in this set that keeps both `-1 ≡ 0 ≡ +1` and the three faces. Not confirmed. Nothing in the code depends on it yet.
+3. **`ae4_cassini` at the origin returns 2**, a third parity state beside +1 and -1, matching A1's three co-emerging faces.
+
+## 3. Open in the posts (not guessed)
+
+- The operator behind `i'`, `i''` (post 4 offers squaring, inversion, a quadratic collapse, or the tower `Y² = Y + φ`).
+- Which terminal states end a Lucas-Lehmer run in ℤ[i,φ] (`{0, ±1, ±i}` is stated; the test against `q = 31, 127, 8191` is proposed, not run).
+- Whether `i` carries norm -1 or +1 in this algebra (post 3 notes the choice must be specified).
+- The meaning of `E = 1_eff(i)^(i·π·φ_i)` and of `Ω·C²` in the physical mapping.
+
+## 4. Working rules
+
+- Rules go in AXIOMS.md first. Code follows them, not the other way round.
+- For any x = 0 work, state the assumed rule set in three lines before building, and let Josef correct it.
+- A measurement of a real channel or a test run is reported as measured. Rules of the algebra are applied as stated.
+
+## 5. The axioms as law in the code (redo-v18)
+
+`aether/axioms.h/.c` is the substrate as one exact-integer module: Z[i, phi] as four integers, the infinite state as a flag, FIRE/AIR/WATER/EARTH, total reciprocation, T, the norms, the face, the tower. `aether/axioms_test.c` runs every axiom A0..A23 (26 checks) and `make law` fails the build if any of them, or the origin test, fails. `make nothirdparty` also scans the new files.
+
+Findings from making them executable, stated plainly:
+- **A18 wording.** `N_i(i*phi)` is `phi^2` (an element of Z[phi], as A17 says). The "norm +1" of the unit is the total norm `N_phi(N_i(u))`. The test checks that; A18's text could say "total norm".
+- **A13 rows.** Only some rows hold exactly (`1/X = X-1`, `1+1/X = X`, `(X+1)/X^2 = 1`, `= 0` after subtracting 1, `= -1` after subtracting 2). The others (`X^2 = X+1` against `0`, `X+2` against `1`) hold as one class, not as equal faces: `face(X^2)` is 1, not 0. So under reading A9' the faces are not the row labels. This is a point for you to settle.
+- **A9' (one class) makes the class test vacuous.** If every state is one class, `class(x) = class(y)` is always true. The content then lives in the exact identities and the faces. Reading A9' is still unconfirmed.
+- **A20 ladder.** Built with the ladder's own rule inside Z[i,phi], level sizes are 3 -> 5 -> 5 -> 5. It stops at the five-state set, because `i*C` closes on `{+-1, +-i}` and `1/C` stays inside it, while `1/0` and `1/inf` are the infinite states, outside the finite set. So the ladder does not grow under that rule. Growth needs the operator behind `i', i''`, which the posts leave open.
+
+## 6. The hybrid, labelled against the axioms
+
+| Element | Status |
+|---|---|
+| Rings (A,B) -> (B,A+B), FIRE/WATER inverses, Cassini parity, tower mod a Mersenne prime, 4096-bit strand | axiom (A7, A14, A19, A21) |
+| Lock word = parity + ring bits, healing by ring neighbours, no counter/length/tag/ack | axiom (A21: parity is the clock) |
+| Origin (0,0) as a state, division and reduction by zero total | axiom (A0, A1, A11) |
+| `ae4_mix` (the group check, DNA address) | built from FIRE (A7) and the tower (A19); the absorb/key framing and the output-byte selection are engineering choices |
+| 9-bit symbol (7 angle bits, 2 radius bits), 8-step group, 2^22 DNA table, hit-run coding | engineering choices; no axiom fixes these numbers |
+| Group check on the last step of 8 | engineering choice |
+| `t_mod(a,0) = 0` | choice under A9 (the alternative `a mod 0 = a` is open) |
+| Rest of the sinkhole (TLS, DNSSEC via OpenSSL) | outside zchg:// / hdgl://, untouched |
+
+## 7. The hybrid on a real link (redo-v19)
+
+`aether/pipe_udp.c` runs the hybrid (DNA over the dense counterless frames) over real UDP with the payload kinds of `tools/pipe_bench.py`: stop-and-wait, one ack byte per frame (the test harness). The two ends of the lock word are two different states, as the axioms have them (A11: inversion swaps 0 and infinity), and neither is ever a real ring phase:
+- lock word `0x0000`, the ORIGIN frame (A0, X := 0): control, reset to the shared seed, or ask for the length and checksum.
+- lock word `0xFFFF`, the INFINITE frame (A11): the bytes that follow are carried as they are, chosen whenever the coded form would cost more on the wire than the bytes. The ring does not step for it; both genomes still take the bytes in, so the next coded frame is coded against the same genome.
+
+Live, a home node to the VPS (63 ms RTT, 0 retransmissions, every payload delivered exactly by length and checksum), 256 KiB per kind, wire bytes counted on eth0 in both directions, beside the existing tunnel measured with `pipe_bench.py` on the same link:
+
+| payload | existing tunnel, wire/data | hybrid with data frames only | hybrid with origin and infinite frames |
+|---|---|---|---|
+| random | 1.26 | 2.40 | 1.27 |
+| blocklist | 0.68 | 0.99 | 0.99 |
+| json-log | 0.73 | 0.39 | 0.40 |
+| repeat (64 KiB again and again) | 1.26 | 0.67 | 0.38 |
+| zeros | 0.04 | 0.03 | 0.016 |
+
+Speed: the existing tunnel runs 450 to 570 KiB/s; the hybrid 6 to 33 KiB/s. The 4096-bit ring is compute-bound at about 25 KiB/s per core (the same on loopback), and stop-and-wait adds the round trip. So the hybrid is smaller on the wire for repeating and structured data and equal on random data, and 20 to 100 times slower.
+
+Found on the way: the dense frame buffers in `z8.c` held 256 steps with no bound, so a longer frame wrote past them (on the receiving side that is an attacker-sized datagram). Both sides now refuse a frame over 256 steps (480 symbols); tested under AddressSanitizer.
+
+Not every zero and not every infinity is the same here, and this is the first place the code uses that: the origin frame (zero as the forced seed) and the infinite frame (infinity as the raw escape) are different states of the same lock word, not a data zero and not an overflow. Other zeros the axioms name (the face 0 of the class, the zero modulus, the terminal 0 of the orbit) and other infinities (the holographic infinity that projects to p) are not yet used by the code.
+
+## 8. Zero is not empty (redo-v20)
+
+Josef: zero is rich in information; not all zeros and not all infinities are the same. In the pipe this became:
+- **The zero-class run.** An origin frame (lock word `0x0000`) with op `Z` carries a byte and a length: the byte and its length are the face of the frame (A9': one class, the face is the information). It moves neither the ring nor the genome (zero is the fixed point of FIRE and WATER), so a run costs the same few bytes whatever its length. A 256 KiB run of zeros now crosses the wire in 140 bytes out and 180 bytes back (0.0012x of the data), where the coded form cost 2,719 bytes (0.016x) and the existing tunnel about 10,000 (0.04x).
+- **The infinite frame fills a packet** (up to 1,397 bytes), and dense frames hold 343 steps (643 symbols, 1,374 bytes, one packet).
+- **Speed.** The DNA address is kept until the history moves (it was computed twice per byte), and the 4096-bit multiply skips zero limbs (the fold is sparse); results are identical bit for bit (`hybrid_test` prints the same wire figures) and `hybrid_test` runs in 35 s instead of 1 to 2.5 minutes. The pipe on loopback runs 65 KiB/s on random data (was 22).
+
+Live, node B to the VPS, 256 KiB per kind, eth0 bytes both directions: random 1.08x, blocklist 1.06x, json-log 0.38x, repeat 0.32x, zeros 0.0012x; every payload delivered exactly. The existing tunnel on the same link: 1.26, 0.68, 0.73, 1.26, 0.04. Speed live 15 to 39 KiB/s (stop-and-wait over 63 ms), zeros instant; the existing tunnel runs 450 to 570 KiB/s.
+
+Still not used: the other zeros (face 0 of a class that is not the origin, the zero modulus, the terminal 0 of the orbit) and the other infinities (the holographic infinity that projects to p).
+
+## 9. The carrier (redo-v21, from forum 1094)
+
+`aether/axioms.c` now carries a value as an integer pair `(p, q)` meaning `p/q`: inversion is the swap, `T` is `(p, q) -> (p + q, p)`, so `T(0) = inf` and the orbit of the origin runs `0, inf, 1, 2, 3/2, 5/3, ...` with the Cassini norm alternating +-1, all exact, no division (tests K1 to K6, 32 checks in all).
+
+My reading, not Josef's words, and unconfirmed: a zero is the pair `(0, q)`. Every `(0, q)` is the same point and a different carried pair; what differs is its gauge `q`. An infinity `(p, 0)` carries `p` in the same way. That is the sense in which the zero is not empty, and it is what the zero-class run frame of the pipe does (the byte and the length ride in the face of an origin frame).
+
+Open: whether "the carrier" means this integer pair, or the frame (the lock word and its two ends) that carries a payload in its face. The code does both today.
+
+The kernel's own note that `0 = inf` is adjacency and not identity corrects how A12 read in my first draft; AXIOMS.md now says so.
+
+## 10. High-fidelity zero (redo-v22)
+
+Josef: the information is so dense and balanced that it reads as zero; the axioms permit massive information to be stored in "nothing". Executed form (tests Z1, Z2): a walk of 32 steps with 16 FIRE and 16 WATER nets to zero, the ring returns to its start exactly, and the path still carries 29.16 bits (601,080,390 balanced walks), recovered exactly from the steps by enumerative coding. About one bit per step survives the balance; the constraint costs only half of log2 of the length.
+
+Stated plainly, so it is not read for more than it is: FIRE and WATER commute (they are multiplication by phi and by 1/phi), so every balanced walk ends at the same state. The information is in the order of the steps, not in the end state. It can be read only by one who sees the steps. What reads as zero is the net; what is kept is the path.
+
+Not built, and a trade-off to decide: a frame that is a closed loop (its steps net to zero) returns the ring to the origin, so a lost frame costs the ring nothing and nothing has to heal. The price is that each frame then reads its references from the same ring states, so the per-frame evolution of the ring (the keyed stream property) is gone.
+
+## 11. Order does not matter (redo-v23)
+
+The counterless tunnel of redo-v11 made order matter: the ring step was the position, so one frame in flight and a round trip per frame. redo-v23 stitches back the earlier tunnel's one property, that arrival time and order do not matter, and nothing else: each frame carries an 8-byte trailer, a frame number (24 bits, with a run byte on top) and the ring step the frame starts at. The sink puts a copy of its ring at that step, so any frame decodes on its own whatever arrived before it; the genome is fed in frame-number order from a reorder buffer (1024 frames). Selective resend, per-frame acks, duplicates acked without decoding. Cost: 8 bytes a frame (random 1.022x to 1.028x).
+
+Live node B to VPS, 1 MiB, KiB/s (stop-and-wait figures at 256 KiB): random 17 -> 129 (window 8) -> 146 (32) -> 149 (64); json-log 27 -> 80 flat; blocklist 75 flat; repeat 143; zeros 16,000. 0 retransmissions, every payload exact. Wire cost unchanged. Loopback test (make pipe_test): 5% loss, 50% reordering and 30% duplicates still deliver exactly.
+
+What binds now: random is near the one-socket send rate; the coded kinds sit at 75-80 KiB/s whatever the window, so the sender's genome encode (one sequential chain) and the sink's genome decode bound them, not the link. The next lever is the genome address, not the round trip.
+
+## 12. The three-way (redo-v24, 0.4.0 on the three nodes)
+
+0.4.0 built in place on each node (the previous binary and env file kept as backups on each node). The HA / Mesh preset applied on all three: ZH_HDGL_UPSTREAM=1, ZH_SYNC_INTERVAL=30, ZH_ITERATIVE=1, ZH_DNSSEC=0, ZH_CACHE_MIN_TTL=300; ZH_PEERS node A: node B + VPS, node B: node A + VPS, VPS: none (it cannot dial the home nodes). a home node joined the tunnel like 101 (ZH_TUNNEL, LISTEN 127.0.0.1:9900, PEER the VPS, DEST 127.0.0.1:9904, PULL) and now shares the mesh's LN_CLUSTER_SECRET (its own was different; the tunnel and cluster frames are HMAC-signed with it). The VPS lists both home nodes as ZH_TUNNEL_NAT_PEERS.
+
+Tunnel, 1 MiB, one node at a time (hdgl, KiB/s, wire/data): node B random 1090 (1.22x), blocklist 1396 (0.64x), json-log 1508 (0.70x), zeros 2373 (0.01x); node A random 1056, blocklist 1319, json-log 1310, zeros 2375: the same. Both nodes at once, 8 MiB each: every kind delivered exactly; hdgl random 1471 / 1436, json-log 2444 / 2613, zeros 21915 / 20910; the plain pipe slower under contention on one uplink (node A random 646 KiB/s).
+
+Hybrid pipe (pipe_udp, window 32), four pipes at once, 1 MiB each: node B to VPS, node A to VPS, node B to node A, node A to node B. All exact, 0 retransmissions, wire cost as alone (random 1.027x, blocklist 0.822x, json-log 0.297x, repeat 0.126x, zeros 74 B). Speed about half of a pipe alone (74 to 92 KiB/s random, 31 to 35 json-log): each node ran a sender and a sink, and the VPS has one core.
+
+Found and not fixed: hdgl:// DNS forwarding sends the answer back to the requester's own address as a new frame, so it cannot cross NAT (the VPS cannot reach 192.168.0.x). Between node A and node B it can; between a home node and the VPS only the tunnel, which polls, works. No DNS query was sent to any resolver in this test.

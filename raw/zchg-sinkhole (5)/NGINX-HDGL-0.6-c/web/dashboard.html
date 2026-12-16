@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZCHG Sinkhole</title>
+<style>
+/* ---- tokens -------------------------------------------------------------
+ * One accent (violet - the sinkhole's "gravity"), used only for the active
+ * state and primary actions. Status colors (ok/bad/warn) each do exactly
+ * one job and never double as decoration. Data (addresses, domains, counts,
+ * timestamps) sets in a monospace face so columns line up at a glance;
+ * everything else - chrome, labels, buttons - stays in the system sans. */
+:root{
+  --bg:#f7f7f9;--surface:#fff;--surface2:#f1f0f6;--line:#e3e2ea;
+  --fg:#16181b;--mut:#676b74;--accent:#6e5de0;--accent-soft:#ece9fb;--accent-fg:#fff;
+  --ok:#1f9d6e;--bad:#d6454f;--warn:#b1790a;
+  --radius:10px;--radius-sm:7px;
+  --font-ui:ui-sans-serif,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-mono:ui-monospace,"SF Mono","Cascadia Code","DejaVu Sans Mono",Consolas,"Liberation Mono",monospace;
+}
+@media(prefers-color-scheme:dark){:root{
+  --bg:#0a0b0d;--surface:#131519;--surface2:#1a1d22;--line:#262a31;
+  --fg:#e9eaec;--mut:#8b9099;--accent:#8676f2;--accent-soft:#1f1c35;--accent-fg:#0a0b0d;
+  --ok:#3ecf8e;--bad:#f0636b;--warn:#e2a84a;
+}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ---- base ----------------------------------------------------------- */
+*{box-sizing:border-box}
+[hidden]{display:none!important}  /* #login/#app both set their own display:*, which otherwise outranks this by specificity */
+body{margin:0;font:14px/1.45 var(--font-ui);background:var(--bg);color:var(--fg)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2{font-weight:600}
+
+/* ---- shell: slim header + sidebar nav + content ---------------------- */
+.shell{display:flex;flex-direction:column;min-height:100vh}
+header{display:flex;align-items:center;gap:14px;padding:11px 18px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:2}
+header h1{font-size:14.5px;margin:0;display:flex;align-items:baseline;gap:7px}
+header h1 .mark{width:8px;height:8px;border-radius:2px;background:var(--accent);display:inline-block}
+#ver{font:11px var(--font-mono);color:var(--mut)}
+.spacer{flex:1}
+#bstate{font-size:12.5px;padding:4px 10px 4px 8px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#bstate::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+#bstate.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+#bstate.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
+header .actions{display:flex;gap:6px}
+
+.body{display:flex;flex:1;min-height:0}
+#nav{flex:0 0 164px;display:flex;flex-direction:column;gap:1px;padding:12px 8px;border-right:1px solid var(--line);background:var(--surface)}
+#nav a{padding:7px 10px;border-radius:var(--radius-sm);color:var(--mut);text-decoration:none;font-size:13px;border-left:2px solid transparent;cursor:pointer}
+#nav a:hover{background:var(--surface2);color:var(--fg)}
+#nav a.on{background:var(--accent-soft);color:var(--fg);border-left-color:var(--accent);font-weight:600}
+main{flex:1;min-width:0;padding:22px 26px;overflow:auto;display:grid;gap:16px;align-content:start;max-width:1200px;margin:0 auto;width:100%}
+
+@media(max-width:860px){
+  header{flex-wrap:wrap;row-gap:8px;padding:10px 14px}
+  header h1{font-size:14px;white-space:nowrap}
+  #ver{display:none}
+  .spacer{flex-basis:100%;height:0}
+  header .actions{flex-wrap:wrap}
+  .body{flex-direction:column}
+  #nav{flex:0 0 auto;flex-direction:row;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px;gap:4px}
+  #nav a{border-left:0;border-bottom:2px solid transparent;white-space:nowrap;flex:0 0 auto}
+  #nav a.on{border-bottom-color:var(--accent)}
+  main{padding:16px}
+}
+
+/* ---- panels, cards, tables -------------------------------------------- */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px}
+.card{background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.card b{display:block;font:600 23px/1.1 var(--font-mono);letter-spacing:-.01em}
+.card span{color:var(--mut);font-size:12px}
+
+section{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;overflow-x:auto}
+h2{font-size:12.5px;margin:0 0 10px;color:var(--mut);font-weight:600;padding-left:9px;border-left:2px solid var(--accent)}
+
+table{width:100%;border-collapse:collapse;font:13px var(--font-mono)}
+th{text-align:left;padding:5px 8px;color:var(--mut);font-weight:600;border-bottom:1px solid var(--line);white-space:nowrap}
+td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+tbody tr:hover td{background:var(--surface2)}
+
+button,input,select{font:13px var(--font-ui);padding:6px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg)}
+input,select{font-variant-numeric:tabular-nums}
+button{cursor:pointer}
+button:hover{border-color:var(--mut)}
+button.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+button.p:hover{filter:brightness(1.07)}
+
+.bad{color:var(--bad)}.ok{color:var(--ok)}.mut{color:var(--mut)}.warn{color:var(--warn)}
+.help{font-size:11px;color:var(--mut);white-space:normal;max-width:380px;margin-top:2px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}
+
+.bars{display:flex;align-items:flex-end;height:78px;gap:2px}
+.bars div{flex:1;background:var(--accent);position:relative;min-height:2px;border-radius:2px 2px 0 0}
+.bars div i{position:absolute;bottom:0;left:0;right:0;background:var(--bad);border-radius:2px 2px 0 0}
+
+/* ---- login, toast ------------------------------------------------------ */
+#login{max-width:300px;margin:18vh auto 0;display:grid;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+#login h1{font-size:15px;display:flex;align-items:center;gap:8px}
+#login h1 .mark{width:9px;height:9px;border-radius:2px;background:var(--accent);display:inline-block}
+#toast{position:fixed;bottom:16px;right:16px;background:var(--surface);color:var(--fg);border:1px solid var(--line);padding:9px 13px;border-radius:var(--radius-sm);display:none;font-size:13px;max-width:280px}
+</style></head><body>
+<div id="login" hidden><h1><span class="mark"></span>ZCHG Sinkhole</h1><input id="tok" type="password" placeholder="admin token" autocomplete="current-password"><button class="p" id="go">Sign in</button><span id="lerr" class="bad"></span></div>
+<div id="app" hidden class="shell">
+<header><h1><span class="mark"></span>ZCHG Sinkhole <span id="ver" class="mut"></span></h1><span class="spacer"></span><span id="bstate"></span>
+<span class="actions"><button id="b5">Pause 5 min</button><button id="b0">Toggle</button><button id="out">Sign out</button></span></header>
+<div class="body"><nav id="nav" aria-label="Sections"></nav><main id="view"></main></div>
+</div><div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);let T=sessionStorage.getItem('zhtok')||'',TAB=location.hash.slice(1)||'dashboard',TIMER=null;
+const TABS=['dashboard','queries','lists','groups','local','dhcp','system'];
+const ST=['?','forwarded','cached','gravity','denylist','cname','local','failed','refused','special'],QT={1:'A',28:'AAAA',12:'PTR',65:'HTTPS',5:'CNAME',15:'MX',16:'TXT',33:'SRV'};
+function el(t,a,...k){const e=document.createElement(t);if(a)for(const x in a){if(x==='class')e.className=a[x];else if(x.startsWith('on'))e[x]=a[x];else e.setAttribute(x,a[x])}k.flat().forEach(c=>e.append(c instanceof Node?c:document.createTextNode(c==null?'':String(c))));return e}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
+async function api(p,body){const o={headers:{'X-ZH-Token':T}};if(body!==undefined){o.method='POST';o.body=new URLSearchParams(body).toString();o.headers['Content-Type']='application/x-www-form-urlencoded'}
+const r=await fetch(p,o);if(r.status===401||r.status===429){show(false);$('lerr').textContent=r.status===429?'too many attempts':'invalid token';throw 0}const j=await r.json();if(body!==undefined&&j.message)toast(j.message);return j}
+function table(head,rows){const t=el('table');t.append(el('tr',0,head.map(h=>el('th',0,h))));rows.forEach(r=>t.append(r));return t}
+function row(cells){return el('tr',0,cells.map(c=>Array.isArray(c)?el('td',{class:c[1]||''},c[0]):el('td',0,c)))}
+function btn(t,f,cls){return el('button',{class:cls||'',onclick:f},t)}
+function show(a){$('app').hidden=!a;$('login').hidden=a}
+function nav(){$('nav').replaceChildren(...TABS.map(t=>el('a',{class:t===TAB?'on':'',onclick:()=>{TAB=t;location.hash=t;nav();render()}},t[0].toUpperCase()+t.slice(1))))}
+function bars(slots){const mx=Math.max(1,...slots.map(x=>x[1]));return el('div',{class:'bars'},slots.map(x=>{const d=el('div',{title:new Date(x[0]*1000).toLocaleString()+': '+x[1]+' total, '+x[2]+' blocked',style:'height:'+(x[1]/mx*node A)+'%'});d.append(el('i',{style:'height:'+(x[1]?x[2]/x[1]*node A:0)+'%'}));return d}))}
+const V={
+async dashboard(v){const s=await api('/api/summary');$('ver').textContent='v'+s.version;$('bstate').textContent=s.blocking?'blocking ON':'blocking OFF';$('bstate').className=s.blocking?'ok':'bad';
+const c=[['Queries',s.total],['Blocked',s.blocked+' ('+s.blocked_pct+'%)'],['Cached',s.cached],['Forwarded',s.forwarded],['Failed',s.failed],['Clients',s.unique_clients],['Gravity',s.gravity_domains+(s.gravity_reloading?' (reloading)':'')],['Regex rules',s.regex]];
+const h=await api('/api/history'),lt=await api('/api/longterm?days=30');
+const tops=await Promise.all(['domains','blocked','clients'].map(k=>api('/api/top?kind='+k+'&n=10')));
+const up=await api('/api/upstreams');
+v.replaceChildren(el('div',{class:'cards'},c.map(x=>el('div',{class:'card'},el('b',0,x[1]),el('span',0,x[0])))),
+el('section',0,el('h2',0,'Last 24 h (red = blocked)'),bars(h.slots)),
+el('section',0,el('h2',0,'Last 30 days'),bars(lt.days.map(d=>[d[0],d[1],d[2]]))),
+el('div',{class:'two'},[['Top permitted',tops[0]],['Top blocked',tops[1]],['Top clients',tops[2]]].map(([t,d])=>el('section',0,el('h2',0,t),table(['key','count'],d.top.map(x=>row([x.key,x.count])))))),
+el('section',0,el('h2',0,'Upstreams (fastest preferred)'),table(['address','proto','verified TLS','rtt ms','ok','failed'],up.upstreams.map(x=>row([x.address,x.proto,x.authenticated?'yes':'no',x.rtt_ema_ms.toFixed(1),x.ok,x.failed])))))},
+async queries(v){const f=v._f||(v._f={d:'',s:'',g:'',c:''});
+const q=await api('/api/queries?limit=200&domain='+encodeURIComponent(f.d)+'&status='+f.s+'&group='+f.g+'&client='+encodeURIComponent(f.c));
+const mk=(k,ph)=>el('input',{placeholder:ph,value:f[k],onchange:e=>{f[k]=e.target.value;render()}});
+const sel=el('select',{onchange:e=>{f.s=e.target.value;render()}},[['','all'],['3','blocked: gravity'],['4','blocked: denylist'],['5','blocked: cname'],['2','cached'],['1','forwarded'],['6','local'],['7','failed']].map(([x,y])=>el('option',{value:x,selected:f.s===x?'selected':null},y)));
+v.replaceChildren(el('section',0,el('h2',0,'Query log ('+q.total_logged+' kept in memory, last 24 h restored after restart)'),el('div',{class:'row'},mk('d','domain contains'),mk('c','client'),mk('g','group id'),sel),
+table(['time','client','group','type','domain','status','ms',''],q.queries.map(x=>{const blk=x.status>=3&&x.status<=5;return row([new Date(x.ts).toLocaleTimeString(),x.client,x.group,QT[x.type]||x.type,x.domain,[ST[x.status],blk?'bad':''],x.latency_ms,el('span',0,btn(blk?'Allow':'Block',async()=>{await api('/api/lists',{list:blk?'allow':'deny',domain:x.domain,comment:'from query log'});render()}))])}))))},
+async lists(v){const l=await api('/api/lists'),g=await api('/api/groups'),ad=await api('/api/adlists'),gr=await api('/api/gravity');
+const list=el('select',0,el('option',0,'deny'),el('option',0,'allow')),kind=el('select',0,el('option',{value:'exact'},'exact'),el('option',{value:'wildcard'},'domain + subdomains'),el('option',{value:'regex'},'regex (POSIX ERE)')),dom=el('input',{placeholder:'example.com or regex',size:28}),cm=el('input',{placeholder:'comment'}),gs=el('input',{placeholder:'groups: all or 0,1',value:'all',size:10});
+const rows=[];for(const k of['deny','allow'])l[k].forEach(e=>rows.push(row([k,e.domain,e.kind,e.groups===255?'all':[...Array(8).keys()].filter(i=>e.groups>>i&1).join(','),e.comment,btn('remove',async()=>{await api('/api/lists/delete',{list:k,domain:e.domain});render()})])));
+const url=el('input',{placeholder:'https://.../hosts',size:40});
+v.replaceChildren(el('section',0,el('h2',0,'Allow / deny (exact, wildcard, regex), per group'),el('div',{class:'row'},list,kind,dom,gs,cm,btn('Add',async()=>{await api('/api/lists',{list:list.value,kind:kind.value,domain:dom.value,groups:gs.value,comment:cm.value});render()},'p')),table(['list','domain / pattern','type','groups','comment',''],rows)),
+el('section',0,el('h2',0,'Adlists (gravity: '+gr.domains+' domains'+(gr.updating?', updating…':'')+')'),el('div',{class:'row'},url,btn('Add',async()=>{await api('/api/adlists',{url:url.value});render()},'p'),btn('Update now',async()=>{await api('/api/gravity/update',{});render()}),btn('Reload',async()=>{await api('/api/gravity/reload',{});render()})),table(['url',''],ad.adlists.map(u=>row([u,btn('remove',async()=>{await api('/api/adlists/delete',{url:u});render()})])))),
+el('section',0,el('h2',0,'Check a domain'),(()=>{const i=el('input',{placeholder:'domain'}),o=el('span');return el('div',{class:'row'},i,btn('Check',async()=>{const r=await api('/api/lookup?domain='+encodeURIComponent(i.value));o.textContent=r.verdict||r.message}),o)})()))},
+async groups(v){const g=await api('/api/groups');const nm=el('input',{placeholder:'group name'}),bl=el('input',{type:'checkbox',checked:'checked'}),gv=el('input',{type:'checkbox',checked:'checked'}),cidr=el('input',{placeholder:'192.168.1.50 or 10.0.0.0/24 or fd00::/64'}),gsel=el('select',0,g.groups.map(x=>el('option',{value:x.id},x.id+' '+x.name)));
+v.replaceChildren(el('section',0,el('h2',0,'Groups (policy)'),el('div',{class:'row'},nm,el('label',0,bl,' blocking'),el('label',0,gv,' use downloaded lists'),btn('Add group',async()=>{await api('/api/groups',{name:nm.value,blocking:bl.checked?'1':'0',gravity:gv.checked?'1':'0'});render()},'p')),
+table(['id','name','blocking','gravity lists',''],g.groups.map(x=>row([x.id,x.name,x.blocking?'on':[ 'off','bad'],x.gravity?'on':['off','bad'],x.id?btn('delete',async()=>{await api('/api/groups/delete',{id:x.id});render()}):'']))) ),
+el('section',0,el('h2',0,'Clients → group (longest prefix wins, unmatched clients use group 0)'),el('div',{class:'row'},cidr,gsel,btn('Assign',async()=>{await api('/api/clients',{cidr:cidr.value,id:gsel.value});render()},'p')),table(['client / network','group',''],g.clients.map(c=>row([c.cidr,c.group,btn('remove',async()=>{await api('/api/clients/delete',{cidr:c.cidr});render()})])))))},
+async local(v){const l=await api('/api/local');const n=el('input',{placeholder:'nas.lan'}),i=el('input',{placeholder:'192.168.1.10 or ::1'});
+v.replaceChildren(el('section',0,el('h2',0,'Local DNS records (A / AAAA, reverse lookups automatic)'),el('div',{class:'row'},n,i,btn('Add',async()=>{await api('/api/local',{name:n.value,ip:i.value});render()},'p')),table(['name','address',''],l.records.map(r=>row([r.name,r.ip,btn('remove',async()=>{await api('/api/local/delete',{name:r.name});render()})])))))},
+async dhcp(v){const [d,d6]=await Promise.all([api('/api/dhcp'),api('/api/dhcp6')]);
+const m=el('input',{placeholder:'aa:bb:cc:dd:ee:ff'}),i=el('input',{placeholder:'192.168.1.20'}),h=el('input',{placeholder:'hostname'});
+const du=el('input',{placeholder:'duid hex, e.g. 0003000172fe2f66a1b2'}),ia=el('input',{placeholder:'iaid, e.g. 1'}),i6=el('input',{placeholder:'fd00::105'}),h6=el('input',{placeholder:'hostname'});
+v.replaceChildren(el('section',0,el('h2',0,'DHCP server'),el('div',0,d.enabled?('ON: '+d.range_start+' – '+d.range_end+', router '+d.router+', DNS '+d.dns+', lease '+d.lease_hours+' h, domain .'+d.domain+(d.cluster_members>1?' · cluster split: this node serves '+d.slice_start+' – '+d.slice_end+' ('+d.cluster_members+' members)':'')):'OFF (set ZH_DHCP=1 and ZH_DHCP_RANGE in the environment; reservations below are kept)')),
+el('section',0,el('h2',0,'Static reservation'),el('div',{class:'row'},m,i,h,btn('Reserve',async()=>{await api('/api/dhcp/static',{mac:m.value,ip:i.value,host:h.value});render()},'p')),
+table(['mac','ip','host','type','expires in',''],d.leases.map(l=>row([l.mac,l.ip,l.host,l.static?'reserved':'dynamic',l.static?'-':Math.max(0,Math.round(l.expires_in/60))+' min',l.static?btn('remove',async()=>{await api('/api/dhcp/static/delete',{mac:l.mac});render()}):'']))),
+el('section',0,el('h2',0,'DHCPv6 server'),el('div',0,d6.enabled?('ON: '+d6.range_start+' – '+d6.range_end+', DNS '+d6.dns+', lease '+d6.lease_hours+' h, domain .'+d6.domain+(d6.cluster_members>1?' · cluster split ('+d6.cluster_members+' members, failover via replicated lease state - see README)':'')):'OFF (set ZH_DHCP6=1, ZH_DHCP6_RANGE and ZH_DHCP6_IFACE in the environment; reservations below are kept)')),
+el('section',0,el('h2',0,'DHCPv6 static reservation (keyed by client DUID + IAID, not MAC)'),el('div',{class:'row'},du,ia,i6,h6,btn('Reserve',async()=>{await api('/api/dhcp6/static',{duid:du.value,iaid:ia.value,ip:i6.value,host:h6.value});render()},'p')),
+table(['duid','iaid','ip','host','type','expires in',''],d6.leases.map(l=>row([l.duid,l.iaid,l.ip,l.host,l.static?'reserved':'dynamic',l.static?'-':Math.max(0,Math.round(l.expires_in/60))+' min',l.static?btn('remove',async()=>{await api('/api/dhcp6/static/delete',{duid:l.duid,iaid:l.iaid});render()}):'']))) ))},
+async system(v){const [cfg,p,g,ca]=await Promise.all([api('/api/config'),api('/api/peers'),api('/api/gravity'),api('/api/cache')]);
+const F=cfg.fields,byKey=k=>F.find(f=>f.key===k),cats=[...new Set(F.map(f=>f.category))];
+const fieldRow=f=>{const bool=f.kind==='bool';
+const input=bool?el('input',{type:'checkbox'}):el('input',{type:f.secret?'password':'text',placeholder:f.secret?'(unchanged - type to replace)':'',value:f.secret?'':f.value,size:Math.min(60,Math.max(16,String(f.value).length))});
+if(bool)input.checked=f.value==='1'||f.value==='true';
+const keyCell=el('div',0,el('div',0,f.key),el('div',{class:'help'},f.help+(f.restart_required?' (restart required)':'')));
+const save=btn('Save',async()=>{const v=bool?(input.checked?'1':'0'):input.value;if(f.secret&&v==='')return void toast('enter a new value to change this');await api('/api/config',{key:f.key,value:v});render()},'p');
+return row([keyCell,input,save])};
+const restartBar=el('div',{class:'row'},el('span',{class:'mut'},'config file: '+cfg.env_file),btn('Restart service now',async()=>{if(!confirm('Restart zchg-hole now? This briefly interrupts DNS while it reloads restart-required settings.'))return;await api('/api/restart',{});toast('restart requested')},'p'));
+/* ---- upstream resolvers: a friendly builder instead of hand-typing the ZH_UPSTREAMS spec string ---- */
+const curUp=(byKey('ZH_UPSTREAMS').value||'').split(',').map(s=>s.trim()).filter(Boolean);
+const saveUpstreams=list=>api('/api/config',{key:'ZH_UPSTREAMS',value:list.join(',')}).then(render);
+const protoSel=el('select',0,[['plain','Plain DNS (UDP)'],['tcp','TCP'],['tls','DNS-over-TLS'],['https','DNS-over-HTTPS'],['hdgl','Forward to cluster peer (HDGL)']].map(([val,lb])=>el('option',{value:val},lb)));
+const addrIn=el('input',{placeholder:'ip, or ip/path#name for DoT/DoH, or peer-ip for HDGL',size:34});
+const specFor=(proto,a)=>{a=a.trim();if(!a)return'';return proto==='plain'?a:proto+'://'+a};
+const upSection=el('section',0,el('h2',0,'Upstream resolvers (tried fastest-first)'),
+table(['spec',''],curUp.length?curUp.map((s,i)=>row([s,btn('Remove',()=>saveUpstreams(curUp.filter((_,j)=>j!==i)))])):[row([['none configured - root-hints resolution is used instead','mut'],'']) ]),
+el('div',{class:'row'},protoSel,addrIn,btn('Add upstream',()=>{const s=specFor(protoSel.value,addrIn.value);if(!s)return void toast('enter an address');saveUpstreams([...curUp,s])},'p')));
+/* ---- HDGL-carried DNS forwarding: dedicated, friendly controls for the cluster-forwarding feature ---- */
+const hdglField=byKey('ZH_HDGL_UPSTREAM'),hdglToggle=el('input',{type:'checkbox'});hdglToggle.checked=hdglField.value==='1';
+const peers=p.peers||[],peerSel=el('select',0,peers.length?peers.map(ip=>el('option',{value:ip},ip)):[el('option',{value:''},'no ZH_PEERS configured below')]);
+const hdglSection=el('section',0,el('h2',0,'HDGL-carried DNS forwarding'),
+el('div',{class:'help',style:'margin-bottom:8px'},"Resolve through a sibling cluster node instead of a direct upstream, so that leg is an authenticated cluster frame rather than recognizable DNS/DoT/DoH traffic."),
+el('div',{class:'row'},el('label',0,hdglToggle,' answer inbound forwarded queries from peers'),btn('Save',async()=>{await api('/api/config',{key:'ZH_HDGL_UPSTREAM',value:hdglToggle.checked?'1':'0'});render()},'p')),
+el('div',{class:'row'},el('span',{class:'mut'},'forward my queries to:'),peerSel,btn('Add as upstream',()=>{if(!peerSel.value)return void toast('no peers configured - add one below under Cluster');saveUpstreams([...curUp,'hdgl://'+peerSel.value])},'p')));
+const catSections=cats.map(cat=>el('section',0,el('h2',0,cat),table(['setting','value',''],F.filter(f=>f.category===cat&&f.key!=='ZH_UPSTREAMS'&&f.key!=='ZH_HDGL_UPSTREAM').map(fieldRow))));
+v.replaceChildren(restartBar,upSection,hdglSection,...catSections,
+el('section',0,el('h2',0,'Cluster status'),el('div',0,'peers: '+(p.peers.join(', ')||'none')+' | pushed '+p.pushed+' | applied '+p.applied),el('div',{class:'row'},btn('Push sync now',()=>api('/api/sync/push',{})))),
+el('section',0,el('h2',0,'Cache'),el('div',0,ca.entries+' / '+ca.capacity+' entries, '+ca.hits+' hits, '+ca.misses+' misses'),el('div',{class:'row'},btn('Flush cache',()=>api('/api/cache/flush',{})))))}};
+async function render(){clearTimeout(TIMER);const v=$('view');try{await V[TAB](v)}catch(e){}if(TAB==='dashboard'||TAB==='queries')TIMER=setTimeout(render,5000)}
+$('go').onclick=async()=>{T=$('tok').value;sessionStorage.setItem('zhtok',T);$('lerr').textContent='';try{await api('/api/summary');show(true);nav();render()}catch(e){}};
+$('out').onclick=()=>{sessionStorage.removeItem('zhtok');T='';show(false)};
+$('b5').onclick=async()=>{await api('/api/blocking',{enabled:'0',minutes:'5'});render()};
+$('b0').onclick=async()=>{const s=await api('/api/summary');await api('/api/blocking',{enabled:s.blocking?'0':'1'});render()};
+if(!TABS.includes(TAB))TAB='dashboard';if(T){show(true);nav();render()}else show(false);
+</script></body></html>

@@ -1,0 +1,8 @@
+libhdgl_core.so
+hdgl_stream
+verify
+bench
+test_stream
+discoveries.jsonl
+*.hdglib
+*.tmp

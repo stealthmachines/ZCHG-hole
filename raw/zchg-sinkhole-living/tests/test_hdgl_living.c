@@ -1,0 +1,111 @@
+#define _GNU_SOURCE
+/* tests/test_hdgl_living.c - Tafel core (P6/P7) and living-lattice checks.
+ * The Tafel checks follow the correctness section of hdgl_p7_benchmark.c. */
+#include "hdgl_living.h"
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static int g_fail, g_pass;
+#define CHECK(name, cond) do { if (cond) { g_pass++; printf("  PASS %s\n", name); } \
+                               else { g_fail++; printf("  FAIL %s\n", name); } } while (0)
+
+int main(void) {
+    printf("Tafel core\n");
+    /* WATER undoes FIRE */
+    hdgl_xi_t x = { 5, 3, 1 }, y = x;
+    hdgl_fire_step(&y); hdgl_water_unstep(&y);
+    CHECK("P6 WATER round trip", y.a == x.a && y.b == x.b);
+
+    /* AIR^-1 undoes AIR on the lattice, and recovers s up to sign */
+    hdgl_xi_t z = { 8, 5, 1234567 }, w = z;
+    hdgl_air_jump(&w); hdgl_air_unstep(&w);
+    int s_ok = (w.s == z.s) || (w.s == HDGL_MERSENNE_61 - z.s);
+    CHECK("P7 AIR inverse round trip", w.a == z.a && w.b == z.b && s_ok);
+
+    /* square root mod p = 2^61-1 via (p+1)/4 */
+    int sq_ok = 1;
+    for (uint64_t v = 0; v < 10000; v++) {
+        uint64_t t = hdgl_mod_mul61(v, v);
+        uint64_t r = hdgl_mod_pow61(t, HDGL_P61_SQRT_EXP);
+        if (hdgl_mod_mul61(r, r) != t) { sq_ok = 0; break; }
+    }
+    CHECK("P7 modular square root (10000 squares)", sq_ok);
+
+    /* psi atom index always within the 85-atom library */
+    int range_ok = 1;
+    for (int64_t a = -1000; a <= 1000; a++)
+        for (int64_t b = -7; b <= 7; b++) {
+            hdgl_xi_t q = { a, b, 1 };
+            if (hdgl_psi_atom_index(&q) >= HDGL_ATOM_COUNT) range_ok = 0;
+        }
+    CHECK("P7 psi atom range [0,84]", range_ok);
+
+    hdgl_xi_t one = { 1, 0, 1 };
+    CHECK("EARTH trinity at (1,0)", hdgl_trinity_valid(&one));
+    CHECK("dual vantage oracle at (1,0), N_E = 1", hdgl_oracle_collapse(&one, 1));
+
+    /* seeded state sits on the unit-norm orbit; FIRE keeps it there */
+    hdgl_xi_t seed;
+    hdgl_tafel_seed(&seed, "secret", 6);
+    int orbit_ok = hdgl_trinity_valid(&seed);
+    for (int i = 0; i < 500 && orbit_ok; i++) { hdgl_fire_step(&seed); hdgl_tafel_fold(&seed); orbit_ok = hdgl_trinity_valid(&seed); }
+    CHECK("seeded Xi stays on N = +/-1 through 500 FIREs", orbit_ok);
+
+    printf("Living lattice\n");
+    hdgl_living_t L;
+    hdgl_living_init(&L, "secret", 6, 0x0100007F);
+    CHECK("born plucked", L.stage == HDGL_PLUCK && L.ready);
+    uint32_t g0 = L.genome;
+    double th0 = L.theta[0];
+    uint64_t t = 1000000;
+    int stages_seen = 0;
+    for (int i = 0; i < 120; i++) {
+        hdgl_living_observe(&L, 20.0 + (i % 7), 10.0, 100.0);
+        hdgl_living_breathe(&L, NULL, 0, t);
+        t += 1000;
+        stages_seen |= 1 << L.stage;
+    }
+    CHECK("strands advance their phase", fabs(L.theta[0] - th0) > 1e-6);
+    CHECK("lifecycle leaves PLUCK", (stages_seen & ~1) != 0);
+    CHECK("genome is a live 32-bit word", L.genome != 0);
+    int w_ok = 1;
+    for (int i = 0; i < HDGL_STRANDS; i++) if (L.weight[i] < 1 || L.weight[i] > node A) w_ok = 0;
+    CHECK("provisioner weights within 1..100", w_ok);
+    CHECK("one FIRE per breath", L.fire_count == L.ticks);
+    (void)g0;
+
+    uint64_t plucks = L.plucks;
+    hdgl_living_observe(&L, 500.0, -1, -1);     /* latency shock */
+    CHECK("a latency shock plucks the lattice", L.plucks == plucks + 1 && L.stage == HDGL_PLUCK);
+
+    /* two coupled lattices pull toward a golden-angle offset */
+    hdgl_living_t A, B;
+    hdgl_living_init(&A, "secret", 6, 0x0100007F);
+    hdgl_living_init(&B, "secret", 6, 0x0200007F);
+    hdgl_peer_wave_t wa = {0}, wb = {0};
+    t = 5000000;
+    for (int i = 0; i < 300; i++) {
+        wa.ip = A.local_ip; wb.ip = B.local_ip;
+        wa.t_ms = A.t_ms ? A.t_ms : t; wb.t_ms = B.t_ms ? B.t_ms : t;
+        memcpy(wa.theta, A.theta, sizeof(wa.theta)); memcpy(wa.vel, A.vel, sizeof(wa.vel));
+        memcpy(wb.theta, B.theta, sizeof(wb.theta)); memcpy(wb.vel, B.vel, sizeof(wb.vel));
+        wa.valid = wb.valid = 1;
+        hdgl_living_breathe(&A, &wb, 1, t);
+        hdgl_living_breathe(&B, &wa, 1, t);
+        t += 1000;
+    }
+    double d = fmod(B.theta[0] - A.theta[0] + 4 * M_PI, 2 * M_PI);
+    printf("  info: strand 0 offset between coupled nodes = %.4f rad (golden angle 2.3999)\n", d);
+    CHECK("coupled nodes keep distinct phases", fabs(d) > 0.05 && fabs(d - 2 * M_PI) > 0.05);
+
+    printf("Names on the spiral\n");
+    CHECK("TLD sits on strand 0", hdgl_strand_for_name("com", 3) == 0);
+    int s2 = hdgl_strand_for_name("example.com", 11);
+    CHECK("second-level name on strands 1..3", s2 >= 1 && s2 <= 3);
+    CHECK("deep name on strand 7", hdgl_strand_for_name("ads.tracker.example.com", 23) == 7);
+    CHECK("Tetrahedron (contracting) caches longer than base", hdgl_strand_alpha_ttl(3, 3600) > 3600);
+
+    printf("%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}

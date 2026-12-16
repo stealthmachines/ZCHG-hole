@@ -1,0 +1,34 @@
+[Unit]
+Description=ZCHG Sinkhole (DNS ad-blocking resolver + admin on the ZCHG front door)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/zchg-hole.env
+WorkingDirectory=/opt/zchg-hole
+ExecStartPre=/opt/zchg-hole/zchg_daemon --selftest
+ExecStart=/opt/zchg-hole/zchg_daemon
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+User=zchg-hole
+Group=zchg-hole
+StateDirectory=zchg-hole
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The env file itself is carved out, narrowly, so dashboard settings changes
+# can actually persist across a restart - everything else under /etc (and
+# /usr, /boot) stays read-only. This is a single-file bind-mount: it makes
+# /etc/zchg-hole.env's own content writable without making the /etc
+# directory entry writable, which is exactly what zh_config.c's persist_kv()
+# is written to work with (overwrite-in-place, not write-.tmp-then-rename -
+# the latter needs directory write, which this deliberately does not grant).
+ReadWritePaths=/var/lib/zchg-hole /etc/zchg-hole.env
+
+[Install]
+WantedBy=multi-user.target

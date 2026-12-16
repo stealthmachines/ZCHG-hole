@@ -1,0 +1,113 @@
+# ZCHG Hole versions
+
+Each tag is a commit and each zip in `dist/` is `git archive` of that tag. `living-*` is the old line (branch `hdgl-living-lattice`, v0 on `master`). `redo-*` is the clean line (branch `lattice-redo`), the one the latest work is on.
+
+## Ranking by effective bandwidth
+
+Wire cost = bytes on the wire per byte of data, lower is better. Every number below was measured in this project; a blank means it was not measured, not that it is zero. The tests differ (a captured browsing stream, a live pipe, a simulated lossy link), so read the rank within a column, and read the notes.
+
+### New data (nothing seen before)
+
+| Rank | Version | Wire cost | What carries it | Note |
+|---|---|---|---|---|
+| 1 | redo-v1 (= living-v4) | 1.06x (random 105.9%); text 0.51x, JSON 0.53x, zeros 0.002x | digital codec: STEP words on ladder ticks, Tafel wire | captured browsing stream, 3060 KiB; the best on new data, and it is digital |
+| 2 | living-v22 (= v21 wire) | 1.47x | mated lattices: 64x64 grid, 31 strands x 12 bits per step | live between home and the VPS, 1074 zip identical to a direct fetch; digital bytes shaped as waves |
+| 3 | redo-v7 | 2.00x | spiral8, 128 angles x 4 radii a strand point | simulated, 5% loss, 0 wrong of 285,024 bytes; carries a CRC-like tag and a frame count |
+| 4 | redo-v8, redo-v9 | 2.22x | spiral8 + (v9) 4096-bit coupled strands | same test; v9 adds the successor-learning library |
+| 5 | redo-v6 | 2.26x | spiral8, 128 -> 64 angles | same test |
+| 6 | redo-v5 | 2.52x | aether wave link, 31 strands x 32 phases x 4 sizes | same test |
+| 7 | redo-v10 | about 4.2x (4.7 B per 9 bits) | z8 counterless tunnel, the second strand repeats the first as its check | no counter, no length, no tag, no ack; the price of that |
+| 8 | redo-v11 | 4.74x | z8 + the DNA | same wire as v10; the DNA only helps when bytes repeat |
+| 9 | redo-v4 | 1,170x to 2,300x | wave stealth carrier (white noise, strand waves) | a hiding channel, not a fast one; 28 strands x 4 phases = 0.875 bits a frame, 0 wrong |
+| 10 | redo-v3 | 6,554x to 52,429x | atom stealth carrier | atoms read 8% to 52% wrong; superseded by v4 |
+
+### Repeated data (what the other end has already seen)
+
+| Rank | Version | Wire cost | What remembers it | Note |
+|---|---|---|---|---|
+| 1 | redo-v9 | 0.111x (20 KB object, 20 times); 0.566x (100 KB, 4 passes, 1% changed) | slots plus learned successor links | 5% loss, 0 wrong; a library the two ends keep, removed in v10 at your direction |
+| 2 | redo-v8 | 0.269x; 0.676x | slots, no successor links | same test |
+| 3 | redo-v11 | 0.280x; 1.36x; word stream 1.57x | the DNA: invariants at ring addresses, no store of chunks | no library, no ack word; new bytes cost 4.7x, which is why it ranks below v9 here |
+| 4 | living-v22 / v21 | 0.74x on a repeat of a browsing fetch | hdgl libraries (the old engine) | 79% of plain bytes held on the first fetch, 99.96% on a repeat; libraries held 1.15% of the TLS stream |
+
+Plainly: on new data the digital codec (redo-v1) still costs the least on the wire, and the best wave carrier is living-v22 at 1.47x. On repeated data the library in redo-v9 is cheapest, 0.111x. The counterless tunnel with the DNA (redo-v11) is the one with no counter, no length, no tag, no ack and no library, and it is 4.7x on new data.
+
+## Your numbered zips, as they are (not renamed)
+
+These are the files you already have in Downloads, `zchg-sinkhole (1).zip` to `zchg-sinkhole (14).zip`. They come before the tagged versions: they are the sinkhole as first built (Dec 9 to Dec 10), when it was one flat set of C files with no lattice. Dates are the files' own times (UTC). What each is, and its best use, is read from what changed in it against the one before, nothing more.
+
+| File | Date | What changed | Best use |
+|---|---|---|---|
+| zchg-sinkhole (1).zip | Dec 9 20:32 | The first full build, in a folder `NGINX-HDGL-0.6-c`: DNS sinkhole, DHCP, HDGL tunnel, web dashboard, install and LXC scripts (57 files) | The first install on a single node, to see the sinkhole running |
+| zchg-sinkhole (2).zip | Dec 9 20:48 | Dashboard and web fixes, README | Same as (1) with a working dashboard |
+| zchg-sinkhole (3).zip | Dec 9 21:13 | Adds `zh_hdglfwd.c`, the HDGL forwarder, and the core/transport changes around it | Forwarding queries over HDGL to another node |
+| zchg-sinkhole (4).zip | Dec 9 22:03 | Adds `zh_config.c` (settings in a file) and `.gitignore` | Running it from a config file instead of recompiling |
+| zchg-sinkhole (5).zip | Dec 10 01:30 | Adds `zh_cluster.c`, DHCPv6 and replication tests (20 files changed) | Several nodes sharing DHCP leases |
+| zchg-sinkhole (6).zip | Dec 10 02:20 | Config, HTTP and dashboard fixes | The steadier cluster build after (5) |
+| zchg-sinkhole (7).zip | Dec 10 03:01 | Adds `tests/test_iter.c`; changes `zh_iter.c` | Checking recursive resolution |
+| zchg-sinkhole (8).zip | Dec 10 06:02 | Fixes in `zh_iter.c` and its test | Recursion that holds up |
+| zchg-sinkhole (9).zip | Dec 10 06:32 | Adds DNSSEC and DoH tests; changes `zh_dnssec.c` | A validating resolver (DNSSEC) with DoH |
+| zchg-sinkhole (10).zip | Dec 10 06:49 | `install.sh` only | Just the install fix |
+| zchg-sinkhole (11).zip | Dec 10 07:22 | systemd service file, config and DNS fixes | Running as a service |
+| zchg-sinkhole (12).zip | Dec 10 07:30 | `install.sh` and the LXC-create script | Deploying into a Proxmox LXC |
+| zchg-sinkhole (13).zip | Dec 10 14:18 | The whole repository, flattened out of the `NGINX-HDGL-0.6-c` folder (93 C sources and headers against 47), plus a live cache-apply test | The full pre-lattice sinkhole, with the HDGL codec and tunnel sources in |
+| zchg-sinkhole (14).zip | Dec 10 14:37 | Same contents as (13), packed again | Same as (13) |
+
+## The five in the project library, after (14)
+
+I opened these read-only and compared each with the one before. They sit between (14) and living-v0, in this order, and carry on the same sinkhole.
+
+| File | Date | What changed | Best use |
+|---|---|---|---|
+| zchg-sinkhole.zip (288,349 B) | Dec 10 15:41 | Against (14): 9 files changed, in DNS, DNSSEC, core, config and the LXC script | The DNSSEC and config fixes after (14) |
+| zchg-sinkhole-20261210T155622-6f0e.zip | Dec 10 15:56 | Dashboard and API changes (3 files) | The dashboard and API as they stood then |
+| zchg-sinkhole-20261210T172301-acc5.zip | Dec 10 17:23 | Adds the two logo images; dashboard and header changes | The branded dashboard |
+| zchg-sinkhole-20261210T174057-efda.zip | Dec 10 17:40 | One file only: `src/zh_tls.c` | The TLS fix, nothing else |
+| zchg-sinkhole-20261210T183610-5fbc.zip | Dec 10 18:36 | Iterator, worker, config, core and DNS fixes. All 71 of its files are identical to living-v0 | The last build before the lattice: the same as living-v0 |
+
+The `zchg-sinkhole.zip` in the repo's `dist/` folder is a different file (372,558 B): it holds the same files as the 18:36 zip above.
+
+## The tagged versions
+
+The tags follow on from (14). Names are unchanged.
+
+| Version | Zip | Commit | Date | Best use |
+|---|---|---|---|---|
+| living-v0 | dist/zchg-sinkhole-living-v0.zip | 2909bcd | 2026-12-10 | A single plain sinkhole node: recursion that holds up under bursts of cold lookups. |
+| living-v1 | dist/zchg-sinkhole-living-v1.zip | f35e3ff | 2026-12-10 | The first lattice: a cluster of nodes that gossip and share one genome/fingerprint. |
+| living-v2 | dist/zchg-sinkhole-living-v2.zip | d2f7243 | 2026-12-11 | Authenticated tunnel frames between nodes (Tafel Phase 6/7 wire), 24 frames a request. |
+| living-v3 | dist/zchg-sinkhole-living-v3.zip | ffcc88f | 2026-12-11 | Compressing bulk text and JSON between nodes (seven rungs plus a predictive residual). |
+| living-v4 | dist/zchg-sinkhole-living-v4.zip | c797c4d | 2026-12-11 | The general-purpose tunnel for new data, including behind NAT: cheapest on the wire (1.06x). Same code as redo-v1. |
+| living-v5 | dist/zchg-sinkhole-living-v5.zip | 6c97b1e | 2026-12-11 | Prototype of the shared generator over raw UDP; kept for history. |
+| living-v6 | dist/zchg-sinkhole-living-v6.zip | 9ff0dbd | 2026-12-11 | The same stream ported from Python to C: the first version to run as a real binary. |
+| living-v7 | dist/zchg-sinkhole-living-v7.zip | 22ddcfd | 2026-12-11 | Bulk transfers that must arrive intact (integrity fold, batched UDP, wider window). |
+| living-v8 | dist/zchg-sinkhole-living-v8.zip | 7f06bd2 | 2026-12-11 | Node-to-node bulk transfer with live pacing (tested between node B and the VPS). |
+| living-v9 | dist/zchg-sinkhole-living-v9.zip | 208c635 | 2026-12-11 | Many small datagrams: trace sent once per datagram. |
+| living-v10 | dist/zchg-sinkhole-living-v10.zip | 9d34284 | 2026-12-11 | Fastest bulk copy between two nodes holding the same library: 112 MB up in 5.6 s against about 44 s for TCP. |
+| living-v11 | dist/zchg-sinkhole-living-v11.zip | 60c433b | 2026-12-11 | A local browser pipe (hdgl_pipe): the first two-way pipe from a browser. |
+| living-v12 | dist/zchg-sinkhole-living-v12.zip | 336e3f4 | 2026-12-11 | Reference build of forum post 1271 (#2 to #4) exactly as written. |
+| living-v13 | dist/zchg-sinkhole-living-v13.zip | 1ee8ea5 | 2026-12-11 | First mated lattices over the internet (home to VPS). |
+| living-v14 | dist/zchg-sinkhole-living-v14.zip | 4254c41 | 2026-12-11 | Links whose loss changes: strand amplitude and a pace that follows loss. |
+| living-v15 | dist/zchg-sinkhole-living-v15.zip | ebe61c1 | 2026-12-11 | Higher packet payload: 1,024 samples a packet. |
+| living-v16 | dist/zchg-sinkhole-living-v16.zip | d891291 | 2026-12-11 | Browsing through the wave pipe (hdgl_mate_pipe). |
+| living-v17 | dist/zchg-sinkhole-living-v17.zip | 65ed39e | 2026-12-11 | Denser waves with small blocks and a fresh spread on every resend. |
+| living-v18 | dist/zchg-sinkhole-living-v18.zip | a3659ea | 2026-12-11 | Strands on an even grid with a sender self-check. |
+| living-v19 | dist/zchg-sinkhole-living-v19.zip | 9d1eccd | 2026-12-11 | Reading a whole wave straight off its samples: the faster receiver. |
+| living-v20 | dist/zchg-sinkhole-living-v20.zip | 50ed131 | 2026-12-11 | Mixed traffic: blocks sized to their data, 1 to 64 steps. |
+| living-v21 | dist/zchg-sinkhole-living-v21.zip | db91a13 | 2026-12-11 | Best live wave pipe on the wire: 1.47x, 64x64 grid, each step picks its spread. |
+| living-v22 | dist/zchg-sinkhole-living-v22.zip | 33c8e3a | 2026-12-12 | Private browsing through the wave pipe: the keyed lattice is the pipe's encryption. Last version of the old line. |
+| redo-v1 | dist/zchg-sinkhole-redo-v1.zip | 57d353c | 2026-12-12 | The default for new data: the clean 1.06x tunnel codec on the Tafel wire. |
+| redo-v2 | dist/zchg-sinkhole-redo-v2.zip | 167db8c | 2026-12-12 | Same as redo-v1 with no OpenSSL HMAC in the tunnel: the lattice's own mix. |
+| redo-v3 | dist/zchg-sinkhole-redo-v3.zip | 8d97680 | 2026-12-12 | Research only: atom stealth carrier (atoms read 8% to 52% wrong). |
+| redo-v4 | dist/zchg-sinkhole-redo-v4.zip | f9a7d36 | 2026-12-12 | Hiding that traffic exists: wave stealth carrier on the substrate's keyed mix (about 1 bit a frame). |
+| redo-v5 | dist/zchg-sinkhole-redo-v5.zip | 2d33970 | 2026-12-12 | Reference implementation of the four posts' algebra (aether/): read this to check the math. |
+| redo-v6 | dist/zchg-sinkhole-redo-v6.zip | f628df6 | 2026-12-12 | Reference for the double-strand spiral wire (two bytes a point). |
+| redo-v7 | dist/zchg-sinkhole-redo-v7.zip | ee797d4 | 2026-12-12 | Best wave wire for new data in the aether line (2.00x), if a header and tag are acceptable. |
+| redo-v8 | dist/zchg-sinkhole-redo-v8.zip | aaab1ce | 2026-12-12 | Repeated bulk objects with a slot library (updates, repeated fetches): 0.269x. |
+| redo-v9 | dist/zchg-sinkhole-redo-v9.zip | 64056fc | 2026-12-14 | Repeated data, cheapest of all (0.111x): coupled 4096-bit strands plus successor links. Needs the library kept at both ends. |
+| redo-v10 | dist/zchg-sinkhole-redo-v10.zip | daf46f7 | 2026-12-14 | Links where counters, headers and tags are unwanted: zero-header counterless tunnel that measures lost steps exactly (4.2x). |
+| redo-v11 | dist/zchg-sinkhole-redo-v11.zip | this zip | 2026-12-14 | The same counterless tunnel with the DNA instead of a library, for repeating traffic when no library may be kept (0.280x on repeats, 4.74x on new bytes). |
+| redo-v12 | dist/zchg-sinkhole-redo-v12.zip | this zip | 2026-12-14 | The hybrid: counterless ring tunnel with dense two-symbol steps and the DNA. Default for everything when no library may be kept: 2.40x new data, 0.139x repeats |
+| redo-v13 | dist/zchg-sinkhole-redo-v13.zip | this zip | 2026-12-14 | The hybrid with everything on the 4096-bit strand, the DNA's addresses included (v12 used a 64-bit ring for those). Same cost as v12: 2.40x new data, 0.145x repeats. Default pick when no library may be kept |
+
+The zips for living-v0 and living-v1 were added later: living-v1 was first delivered as `zchg-sinkhole-living.zip`, and v0 had none.

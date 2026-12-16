@@ -1,0 +1,6 @@
+libhdgl_core.so
+verify
+bench
+discoveries.jsonl
+*.hdglib
+__pycache__/

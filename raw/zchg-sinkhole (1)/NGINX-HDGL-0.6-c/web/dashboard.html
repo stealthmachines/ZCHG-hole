@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZCHG Sinkhole</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--line:#d9dce1;--acc:#0b6bcb;--bad:#c0392b;--ok:#1e8449}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e8eb;--mut:#9aa0a8;--card:#1d2026;--line:#2c3038;--acc:#5aa9ff;--bad:#ff7b6b;--ok:#4cc38a}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;position:sticky;top:0;background:var(--bg);z-index:2}
+h1{font-size:16px;margin:0}nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}nav a{padding:5px 10px;border-radius:6px;color:var(--fg);text-decoration:none;cursor:pointer}nav a.on{background:var(--acc);color:#fff}
+main{padding:16px;max-width:1250px;margin:auto;display:grid;gap:16px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.card{background:var(--card);border-radius:8px;padding:12px}.card b{display:block;font-size:21px}.card span{color:var(--mut);font-size:12px}
+section{background:var(--card);border-radius:8px;padding:12px;overflow-x:auto}h2{font-size:12px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+button,input,select{font:inherit;padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.bad{color:var(--bad)}.ok{color:var(--ok)}.mut{color:var(--mut)}.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center}
+.bars{display:flex;align-items:flex-end;height:80px;gap:1px}.bars div{flex:1;background:var(--acc);position:relative;min-height:1px}.bars div i{position:absolute;bottom:0;left:0;right:0;background:var(--bad)}
+#login{max-width:340px;margin:20vh auto;display:grid;gap:8px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}#toast{position:fixed;bottom:14px;right:14px;background:var(--fg);color:var(--bg);padding:8px 12px;border-radius:6px;display:none}
+</style></head><body>
+<div id="login" hidden><h1>ZCHG Sinkhole</h1><input id="tok" type="password" placeholder="admin token" autocomplete="current-password"><button class="p" id="go">Sign in</button><span id="lerr" class="bad"></span></div>
+<div id="app" hidden>
+<header><h1>ZCHG Sinkhole <small id="ver" class="mut"></small></h1>
+<nav id="nav"></nav><span id="bstate"></span><button id="b5">Pause 5 min</button><button id="b0">Toggle</button><button id="out">Sign out</button></header>
+<main id="view"></main></div><div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);let T=sessionStorage.getItem('zhtok')||'',TAB=location.hash.slice(1)||'dashboard',TIMER=null;
+const TABS=['dashboard','queries','lists','groups','local','dhcp','system'];
+const ST=['?','forwarded','cached','gravity','denylist','cname','local','failed','refused','special'],QT={1:'A',28:'AAAA',12:'PTR',65:'HTTPS',5:'CNAME',15:'MX',16:'TXT',33:'SRV'};
+function el(t,a,...k){const e=document.createElement(t);if(a)for(const x in a){if(x==='class')e.className=a[x];else if(x.startsWith('on'))e[x]=a[x];else e.setAttribute(x,a[x])}k.flat().forEach(c=>e.append(c instanceof Node?c:document.createTextNode(c==null?'':String(c))));return e}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
+async function api(p,body){const o={headers:{'X-ZH-Token':T}};if(body!==undefined){o.method='POST';o.body=new URLSearchParams(body).toString();o.headers['Content-Type']='application/x-www-form-urlencoded'}
+const r=await fetch(p,o);if(r.status===401||r.status===429){show(false);$('lerr').textContent=r.status===429?'too many attempts':'invalid token';throw 0}const j=await r.json();if(body!==undefined&&j.message)toast(j.message);return j}
+function table(head,rows){const t=el('table');t.append(el('tr',0,head.map(h=>el('th',0,h))));rows.forEach(r=>t.append(r));return t}
+function row(cells){return el('tr',0,cells.map(c=>Array.isArray(c)?el('td',{class:c[1]||''},c[0]):el('td',0,c)))}
+function btn(t,f,cls){return el('button',{class:cls||'',onclick:f},t)}
+function show(a){$('app').hidden=!a;$('login').hidden=a}
+function nav(){$('nav').replaceChildren(...TABS.map(t=>el('a',{class:t===TAB?'on':'',onclick:()=>{TAB=t;location.hash=t;nav();render()}},t[0].toUpperCase()+t.slice(1))))}
+function bars(slots){const mx=Math.max(1,...slots.map(x=>x[1]));return el('div',{class:'bars'},slots.map(x=>{const d=el('div',{title:new Date(x[0]*1000).toLocaleString()+': '+x[1]+' total, '+x[2]+' blocked',style:'height:'+(x[1]/mx*node A)+'%'});d.append(el('i',{style:'height:'+(x[1]?x[2]/x[1]*node A:0)+'%'}));return d}))}
+const V={
+async dashboard(v){const s=await api('/api/summary');$('ver').textContent='v'+s.version;$('bstate').textContent=s.blocking?'blocking ON':'blocking OFF';$('bstate').className=s.blocking?'ok':'bad';
+const c=[['Queries',s.total],['Blocked',s.blocked+' ('+s.blocked_pct+'%)'],['Cached',s.cached],['Forwarded',s.forwarded],['Failed',s.failed],['Clients',s.unique_clients],['Gravity',s.gravity_domains+(s.gravity_reloading?' (reloading)':'')],['Regex rules',s.regex]];
+const h=await api('/api/history'),lt=await api('/api/longterm?days=30');
+const tops=await Promise.all(['domains','blocked','clients'].map(k=>api('/api/top?kind='+k+'&n=10')));
+const up=await api('/api/upstreams');
+v.replaceChildren(el('div',{class:'cards'},c.map(x=>el('div',{class:'card'},el('b',0,x[1]),el('span',0,x[0])))),
+el('section',0,el('h2',0,'Last 24 h (red = blocked)'),bars(h.slots)),
+el('section',0,el('h2',0,'Last 30 days'),bars(lt.days.map(d=>[d[0],d[1],d[2]]))),
+el('div',{class:'two'},[['Top permitted',tops[0]],['Top blocked',tops[1]],['Top clients',tops[2]]].map(([t,d])=>el('section',0,el('h2',0,t),table(['key','count'],d.top.map(x=>row([x.key,x.count])))))),
+el('section',0,el('h2',0,'Upstreams (fastest preferred)'),table(['address','proto','verified TLS','rtt ms','ok','failed'],up.upstreams.map(x=>row([x.address,x.proto,x.authenticated?'yes':'no',x.rtt_ema_ms.toFixed(1),x.ok,x.failed])))))},
+async queries(v){const f=v._f||(v._f={d:'',s:'',g:'',c:''});
+const q=await api('/api/queries?limit=200&domain='+encodeURIComponent(f.d)+'&status='+f.s+'&group='+f.g+'&client='+encodeURIComponent(f.c));
+const mk=(k,ph)=>el('input',{placeholder:ph,value:f[k],onchange:e=>{f[k]=e.target.value;render()}});
+const sel=el('select',{onchange:e=>{f.s=e.target.value;render()}},[['','all'],['3','blocked: gravity'],['4','blocked: denylist'],['5','blocked: cname'],['2','cached'],['1','forwarded'],['6','local'],['7','failed']].map(([x,y])=>el('option',{value:x,selected:f.s===x?'selected':null},y)));
+v.replaceChildren(el('section',0,el('h2',0,'Query log ('+q.total_logged+' kept in memory, last 24 h restored after restart)'),el('div',{class:'row'},mk('d','domain contains'),mk('c','client'),mk('g','group id'),sel),
+table(['time','client','group','type','domain','status','ms',''],q.queries.map(x=>{const blk=x.status>=3&&x.status<=5;return row([new Date(x.ts).toLocaleTimeString(),x.client,x.group,QT[x.type]||x.type,x.domain,[ST[x.status],blk?'bad':''],x.latency_ms,el('span',0,btn(blk?'Allow':'Block',async()=>{await api('/api/lists',{list:blk?'allow':'deny',domain:x.domain,comment:'from query log'});render()}))])}))))},
+async lists(v){const l=await api('/api/lists'),g=await api('/api/groups'),ad=await api('/api/adlists'),gr=await api('/api/gravity');
+const list=el('select',0,el('option',0,'deny'),el('option',0,'allow')),kind=el('select',0,el('option',{value:'exact'},'exact'),el('option',{value:'wildcard'},'domain + subdomains'),el('option',{value:'regex'},'regex (POSIX ERE)')),dom=el('input',{placeholder:'example.com or regex',size:28}),cm=el('input',{placeholder:'comment'}),gs=el('input',{placeholder:'groups: all or 0,1',value:'all',size:10});
+const rows=[];for(const k of['deny','allow'])l[k].forEach(e=>rows.push(row([k,e.domain,e.kind,e.groups===255?'all':[...Array(8).keys()].filter(i=>e.groups>>i&1).join(','),e.comment,btn('remove',async()=>{await api('/api/lists/delete',{list:k,domain:e.domain});render()})])));
+const url=el('input',{placeholder:'https://.../hosts',size:40});
+v.replaceChildren(el('section',0,el('h2',0,'Allow / deny (exact, wildcard, regex), per group'),el('div',{class:'row'},list,kind,dom,gs,cm,btn('Add',async()=>{await api('/api/lists',{list:list.value,kind:kind.value,domain:dom.value,groups:gs.value,comment:cm.value});render()},'p')),table(['list','domain / pattern','type','groups','comment',''],rows)),
+el('section',0,el('h2',0,'Adlists (gravity: '+gr.domains+' domains'+(gr.updating?', updating…':'')+')'),el('div',{class:'row'},url,btn('Add',async()=>{await api('/api/adlists',{url:url.value});render()},'p'),btn('Update now',async()=>{await api('/api/gravity/update',{});render()}),btn('Reload',async()=>{await api('/api/gravity/reload',{});render()})),table(['url',''],ad.adlists.map(u=>row([u,btn('remove',async()=>{await api('/api/adlists/delete',{url:u});render()})])))),
+el('section',0,el('h2',0,'Check a domain'),(()=>{const i=el('input',{placeholder:'domain'}),o=el('span');return el('div',{class:'row'},i,btn('Check',async()=>{const r=await api('/api/lookup?domain='+encodeURIComponent(i.value));o.textContent=r.verdict||r.message}),o)})()))},
+async groups(v){const g=await api('/api/groups');const nm=el('input',{placeholder:'group name'}),bl=el('input',{type:'checkbox',checked:'checked'}),gv=el('input',{type:'checkbox',checked:'checked'}),cidr=el('input',{placeholder:'192.168.1.50 or 10.0.0.0/24 or fd00::/64'}),gsel=el('select',0,g.groups.map(x=>el('option',{value:x.id},x.id+' '+x.name)));
+v.replaceChildren(el('section',0,el('h2',0,'Groups (policy)'),el('div',{class:'row'},nm,el('label',0,bl,' blocking'),el('label',0,gv,' use downloaded lists'),btn('Add group',async()=>{await api('/api/groups',{name:nm.value,blocking:bl.checked?'1':'0',gravity:gv.checked?'1':'0'});render()},'p')),
+table(['id','name','blocking','gravity lists',''],g.groups.map(x=>row([x.id,x.name,x.blocking?'on':[ 'off','bad'],x.gravity?'on':['off','bad'],x.id?btn('delete',async()=>{await api('/api/groups/delete',{id:x.id});render()}):'']))) ),
+el('section',0,el('h2',0,'Clients → group (longest prefix wins, unmatched clients use group 0)'),el('div',{class:'row'},cidr,gsel,btn('Assign',async()=>{await api('/api/clients',{cidr:cidr.value,id:gsel.value});render()},'p')),table(['client / network','group',''],g.clients.map(c=>row([c.cidr,c.group,btn('remove',async()=>{await api('/api/clients/delete',{cidr:c.cidr});render()})])))))},
+async local(v){const l=await api('/api/local');const n=el('input',{placeholder:'nas.lan'}),i=el('input',{placeholder:'192.168.1.10 or ::1'});
+v.replaceChildren(el('section',0,el('h2',0,'Local DNS records (A / AAAA, reverse lookups automatic)'),el('div',{class:'row'},n,i,btn('Add',async()=>{await api('/api/local',{name:n.value,ip:i.value});render()},'p')),table(['name','address',''],l.records.map(r=>row([r.name,r.ip,btn('remove',async()=>{await api('/api/local/delete',{name:r.name});render()})])))))},
+async dhcp(v){const d=await api('/api/dhcp');const m=el('input',{placeholder:'aa:bb:cc:dd:ee:ff'}),i=el('input',{placeholder:'192.168.1.20'}),h=el('input',{placeholder:'hostname'});
+v.replaceChildren(el('section',0,el('h2',0,'DHCP server'),el('div',0,d.enabled?('ON: '+d.range_start+' – '+d.range_end+', router '+d.router+', DNS '+d.dns+', lease '+d.lease_hours+' h, domain .'+d.domain):'OFF (set ZH_DHCP=1 and ZH_DHCP_RANGE in the environment; reservations below are kept)')),
+el('section',0,el('h2',0,'Static reservation'),el('div',{class:'row'},m,i,h,btn('Reserve',async()=>{await api('/api/dhcp/static',{mac:m.value,ip:i.value,host:h.value});render()},'p')),
+table(['mac','ip','host','type','expires in',''],d.leases.map(l=>row([l.mac,l.ip,l.host,l.static?'reserved':'dynamic',l.static?'-':Math.max(0,Math.round(l.expires_in/60))+' min',l.static?btn('remove',async()=>{await api('/api/dhcp/static/delete',{mac:l.mac});render()}):'']))) ))},
+async system(v){const [c,p,g,ca]=await Promise.all([api('/api/config'),api('/api/peers'),api('/api/gravity'),api('/api/cache')]);
+v.replaceChildren(el('section',0,el('h2',0,'Configuration (set via environment)'),table(['setting','value'],Object.entries(c).map(([k,x])=>row([k,String(x)])))),
+el('section',0,el('h2',0,'Cluster'),el('div',0,'peers: '+(p.peers.join(', ')||'none')+' | pushed '+p.pushed+' | applied '+p.applied),el('div',{class:'row'},btn('Push sync now',()=>api('/api/sync/push',{})))),
+el('section',0,el('h2',0,'Cache'),el('div',0,ca.entries+' / '+ca.capacity+' entries, '+ca.hits+' hits, '+ca.misses+' misses'),el('div',{class:'row'},btn('Flush cache',()=>api('/api/cache/flush',{})))))}};
+async function render(){clearTimeout(TIMER);const v=$('view');try{await V[TAB](v)}catch(e){}if(TAB==='dashboard'||TAB==='queries')TIMER=setTimeout(render,5000)}
+$('go').onclick=async()=>{T=$('tok').value;sessionStorage.setItem('zhtok',T);$('lerr').textContent='';try{await api('/api/summary');show(true);nav();render()}catch(e){}};
+$('out').onclick=()=>{sessionStorage.removeItem('zhtok');T='';show(false)};
+$('b5').onclick=async()=>{await api('/api/blocking',{enabled:'0',minutes:'5'});render()};
+$('b0').onclick=async()=>{const s=await api('/api/summary');await api('/api/blocking',{enabled:s.blocking?'0':'1'});render()};
+if(!TABS.includes(TAB))TAB='dashboard';if(T){show(true);nav();render()}else show(false);
+</script></body></html>

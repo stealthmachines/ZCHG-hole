@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# proxmox-create-lxc.sh - run ON THE PROXMOX HOST as root instead of install.sh if you don't have a container already created. This assumes you've got two files 1) zchg-sinkhole.zip 2) this file located in your working directory.  Creates a small Debian 12 LXC and installs the sinkhole.
+# proxmox-create-lxc.sh - run ON THE PROXMOX HOST as root instead of install.sh if you don't have a container already created. 
+# This assumes you've got two files 1) zchg-sinkhole.zip 2) this file (proxmox-create-lxc.sh) located in your working directory.  
+#
+# Creates a small Debian 12 LXC and installs the sinkhole.
+#
 #   ./proxmox-create-lxc.sh zchg-sinkhole.zip
 # Options (environment):
 #   IP=192.168.0.77/24 [GW=192.168.0.1]   static address (STRONGLY recommended; default is DHCP).
